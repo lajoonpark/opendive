@@ -28,7 +28,7 @@ from . import events as E
 from . import labels as L
 
 END_FLOOR_WHO = "2b:end-floor"           # fastcu.whenbig.END_FLOOR_WHO (not imported: keeps fastcu.ui light)
-LOCAL_NOTE = "Needs the online agent. Local only is on."   # fastcu.agent.handoff.LOCAL_NOTE (same reason)
+LOCAL_NOTE = "This needs an online model. Turn on hand-off in Settings."   # fastcu.agent.handoff.LOCAL_NOTE (same reason)
 AGENT_RING = 14.0                        # points: the ring around an agent's click point (a 28 x 28 square)
 
 
@@ -82,11 +82,12 @@ class Translator:
             if self.handoff_status is not None:
                 self.emit("handoff_mode", **self.handoff_status)
 
-    def set_handoff(self, status: dict) -> None:
-        """The hand-off mode changed (or was asked to): the HUD's Local only / Online indicator."""
+    def set_handoff(self, status: dict, quiet: bool = False) -> None:
+        """The hand-off mode changed (or was asked to): the HUD's Local only / Online indicator.
+        quiet: a change made in Settings (the capsule says nothing about it: owner, 12-17)."""
         with self.lock:
             self.handoff_status = {k: status[k] for k in ("mode", "available", "label", "why")}
-            self.emit("handoff_mode", **self.handoff_status)
+            self.emit("handoff_mode", **self.handoff_status, **({"quiet": True} if quiet else {}))
 
     def set_mode(self, mode: str, pending: bool = False) -> None:
         with self.lock:
@@ -167,8 +168,8 @@ class Translator:
 
     def _on_decision(self, rec, s) -> None:
         self.decision = rec
-        if not rec.get("terminal"):
-            return
+        if not rec.get("terminal") or rec.get("held"):
+            return                               # held: the command goes on (session._hold_none / _rejoin)
         if rec["answer"] == HANDOFF:
             self.handed_off = True
         elif rec["answer"] == NONE:
@@ -502,6 +503,15 @@ class GatedHands:
     def __getattr__(self, name):
         return getattr(self._hands, name)
 
+    def __setattr__(self, name, value):
+        # a flag set on the hands (goal mode's `goal_steps`) belongs to the hands that act: set on this wrapper,
+        # it never reached Hands._route, so in the app goal steps ran without goal mode's typing fallbacks
+        # (Gmail in Aside, owner's Mac 12-18) while the practice Mac (no wrapper) had them
+        if name.startswith("_"):
+            object.__setattr__(self, name, value)
+        else:
+            setattr(self._hands, name, value)
+
     def execute(self, plan, dry_run: bool = True):
         if self._gate.closed:
             return self._gate.result(plan.candidate_id, plan.kind, plan.what)
@@ -763,6 +773,7 @@ class Engine:
                     audio.close()
                 return
             self._held = bool(held)
+            self.session.held_listen = self._held   # the release ends the command: no pause is held open
             fn = getattr(getattr(self.voice, "listener", None), "begin" if held else "unhold", None)
             if fn is not None:                   # held: starts at once, ends at the release; else: at a pause
                 fn()

@@ -33,6 +33,11 @@ NO_DESCEND = {"AXScrollBar", "AXStaticText", "AXTextField", "AXTextArea", "AXIma
               "AXPopUpButton", "AXMenuButton", "AXSlider", "AXValueIndicator", "AXMenu",
               "AXColumn", "AXComboBox", "AXIncrementor", "AXProgressIndicator",
               "AXBusyIndicator", "AXRuler", "AXSplitter", "AXGrowArea"}
+# Controls whose only children are their menu, present while it is open (read to list its items).
+OPEN_MENU_OWNERS = {"AXPopUpButton", "AXMenuButton"}
+# Goal mode's wider read (submenus of an open menu; fastcu.mac.ax also reads floating panels). Off in one-step
+# mode, which keeps its tested screen read; fastcu.goal.live turns it on around a goal, the practice Mac always.
+GOAL_READ = False
 # Controls that normally carry their own label; children are read only when they do not.
 LABEL_BEARING = {"AXButton", "AXLink", "AXCheckBox", "AXRadioButton", "AXDisclosureTriangle"}
 # Containers that clip what is visible inside them.
@@ -134,6 +139,10 @@ def window_visit(node: dict, raw: dict, depth: int, state):
     new_clip = T.intersect(clip, frame) if role in CLIP_ROLES and T.has_area(frame) else clip
     new_web = in_web or role == "AXWebArea"
     child_state = {"clip": new_clip, "in_web": new_web}
+    if GOAL_READ and (role in OPEN_MENU_OWNERS or (role in ("AXMenu", "AXMenuItem") and state.get("menu_owner"))):
+        # (a menu item's own AXMenu child is its submenu: "Move to > Personal" in Notes' More menu, pilot 12-16)
+        # an open pop-up menu is the owner's AXMenu child; it may hang outside the window's clip
+        return True, {"clip": None, "in_web": new_web, "menu_owner": True}
     if role in NO_DESCEND:
         return False, child_state
     if role in LABEL_BEARING and (T.clean(node.get("title")) or T.clean(node.get("description"))):

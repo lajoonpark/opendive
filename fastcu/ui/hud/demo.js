@@ -223,10 +223,10 @@
       finder.rows = finder.rows.filter(function (r) { return r.name.toLowerCase().indexOf(q) >= 0; });
       finder.title.textContent = "Searching “" + finder.folder + "”";
       this.renderRows(finder);
-    } else if (a.label === "Press Cmd+A") {
+    } else if (a.label === "Press ⌘A") {
       finder.rows.forEach(function (r) { r.sel = true; });
       this.renderRows(finder);
-    } else if (a.label === "Press Cmd+Delete") {
+    } else if (a.label === "Press ⌘Delete") {
       finder.rows = finder.rows.filter(function (r) { return !r.sel; });
       this.renderRows(finder);
       this.trash.classList.remove("empty");

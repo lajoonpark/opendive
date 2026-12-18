@@ -178,7 +178,7 @@ def test_routes_with_slots(world, screen, hands):
     assert hands.execute(p, dry_run=True).status == H.FAILED
     c = Candidate("route:notes.new_note", "route", "New note with text", app="Notes", slots=["text"])
     r = hands.execute(hands.plan(c, screen, "new note saying buy milk"), dry_run=False)
-    assert r.status == H.DONE and 'body:"buy milk"' in world.ran[-1][-1]
+    assert r.status == H.DONE and 'body:"<div>buy milk</div>"' in world.ran[-1][-1]
 
 
 def test_terminal_typing_and_running_ask_first(screen, hands):
@@ -722,3 +722,181 @@ def test_says_play():
         assert H.says_play(yes), yes
     for no in ("open the acquired podcast", "display settings", "", "go to playlists", "playback"):
         assert not H.says_play(no), no
+
+
+def test_scroll_and_window_actions_work_on_the_front_window(world, screen, hands):
+    n = len(world.events)
+    r = hands.execute(hands.plan(cand(screen, "sys:scroll_down"), screen, "scroll down"), dry_run=False)
+    assert r.status == H.DONE and len(world.events) > n
+    n = len(world.events)
+    r = hands.execute(hands.plan(cand(screen, "sys:scroll_to_top"), screen, "scroll to the top"), dry_run=False)
+    assert r.status == H.DONE and len(world.events) - n >= H.SCROLL_END[0]
+    for cid, said in (("sys:minimize_window", "minimize this"), ("sys:hide_app", "hide finder"),
+                      ("sys:hide_others", "hide everything else"), ("sys:full_screen", "full screen")):
+        r = hands.execute(hands.plan(cand(screen, cid), screen, said), dry_run=False)
+        assert r.status == H.DONE, (cid, r.reason)
+
+
+def test_hide_names_a_running_app_that_is_not_in_front(world, screen, hands):
+    c = cand(screen, "sys:hide_app")
+    apps = [x for x in screen.context.candidates if x.kind == "app" and x.text == "Spotify"]
+    screen.extras[apps[0].id] = {**screen.extras.get(apps[0].id, {}), "running": True}
+    r = hands.execute(hands.plan(c, screen, "hide spotify"), dry_run=False)
+    assert r.status == H.DONE and 'set visible of process "Spotify" to false' in world.ran[-1][-1]
+
+
+def test_full_screen_brings_the_named_app_forward_first(world, screen, hands, monkeypatch):
+    """Owner, 12-18: "make messages full screen" missed (Messages not the front app)."""
+    monkeypatch.setattr(H.time, "sleep", lambda s: None)
+    c = cand(screen, "sys:full_screen")
+    p = hands.plan(c, screen, "make spotify full screen")         # not running: opened, then full screen
+    assert p.what.endswith(": Spotify")
+    r = hands.execute(p, dry_run=False)
+    assert r.status == H.DONE and r.post_check == "Spotify"
+
+
+def test_plain_words_pin_their_system_action_into_the_shortlist():
+    """Owner, 12-18: "make messages full screen" / "maximize my terminal" missed (not in the 2B's shortlist);
+    "clear my desktop" hides every app."""
+    from types import SimpleNamespace as NS
+    from fastcu.live import brain as B
+    ctx = NS(candidates=[NS(kind="system", id=f"sys:{s}") for s in
+                         ("full_screen", "show_desktop", "minimize_window", "scroll_down", "scroll_up")]
+             + [NS(kind="element", id="el:x-1")])
+    assert B.pin_system(["el:x-1"], ctx, "make messages full screen") == ["el:x-1", "sys:full_screen"]
+    assert "sys:full_screen" in B.pin_system([], ctx, "maximize my terminal")
+    for said in ("can you clear my desktop", "show me the desktop", "hide everything", "clean up my desktop"):
+        assert B.pin_system([], ctx, said) == ["sys:show_desktop"], said
+    assert B.pin_system([], ctx, "scroll down") == ["sys:scroll_down", "sys:scroll_up"]
+    assert B.pin_system(["el:x-1"], ctx, "open the desktop folder") == ["el:x-1"]
+    assert H.SYSTEM["show_desktop"][0] == "osa" and "set visible" in H.SYSTEM["show_desktop"][1]
+
+
+def test_a_search_names_its_site():
+    """Owner, 12-18: "search X on google" / "google X" = Google, "search X on youtube" = YouTube's own search."""
+    assert H.site_said("search lofi beats on youtube", "lofi beats") == ("youtube", "lofi beats")
+    assert H.site_said("search lofi beats on youtube", "lofi beats on youtube") == ("youtube", "lofi beats")
+    assert H.site_said("youtube dwarkesh podcast", "dwarkesh podcast") == ("youtube", "dwarkesh podcast")
+    assert H.site_said("look up usb cables on amazon", "usb cables") == ("amazon", "usb cables")
+    assert H.site_said("search for youtube downloader", "youtube downloader") == (None, "youtube downloader")
+    assert H.site_said("search dwarkesh", "dwarkesh") == (None, "dwarkesh")
+    assert H.web_said("search cats on google", "cats") and H.web_said("google cats", "cats")
+
+
+def test_dark_mode_sets_what_was_asked_and_toggles_only_when_nothing_was():
+    """Owner's Mac 12-18: "turn on dark mode" on a dark Mac turned it light (the action was a toggle)."""
+    assert H.dark_target("turn on dark mode") is True and H.dark_target("turn dark mode on") is True
+    assert H.dark_target("switch to dark mode") is True and H.dark_target("enable dark mode") is True
+    assert H.dark_target("turn off dark mode") is False and H.dark_target("switch to light mode") is False
+    assert H.dark_target("toggle dark mode") is None and H.dark_target("") is None
+
+
+def test_a_new_note_keeps_its_lines():
+    """Owner's Mac 12-18: a three-line note from the reasoning model became one paragraph (the body is HTML)."""
+    assert H.notes_html("OpenDive test\nBriscola\nPiccola <Cucina>") == \
+        "<div>OpenDive test</div><div>Briscola</div><div>Piccola &lt;Cucina&gt;</div>"
+    assert H.notes_html("a\\nb") == "<div>a</div><div>b</div>" and H.notes_html("x\n\ny").count("<br>") == 1
+
+
+def test_a_field_that_cannot_be_read_gets_keys_not_an_ax_insert(world, screen, hands, monkeypatch):
+    """Owner's Mac 12-18: Gmail's Subject in Aside reported focus, took AXSelectedText without an error, and
+    nothing landed (7 tries). A goal step whose field value cannot be read types keys instead."""
+    typed, real = [], hands.ops.attr
+    monkeypatch.setattr(hands.ops, "attr", lambda el, name: None if name == "AXValue" else real(el, name))
+    monkeypatch.setattr(hands.ops, "type_text", lambda t: typed.append(t))
+    hands.goal_steps = True
+    n = len(world.set_calls)
+    r = hands.execute(hands.plan(cand(screen, "route:type"), screen, "type hello"), dry_run=False)
+    assert r.status == H.DONE and r.fallback == "keys" and typed == ["hello"] and len(world.set_calls) == n
+
+
+def test_a_deep_web_field_counts_as_web():
+    """Gmail's compose fields sit more than 30 levels under the web area (owner's Mac 12-18)."""
+    class Ops:
+        def attr(self, el, name):
+            if name == "AXParent":
+                return el + 1 if el < 60 else None
+            if name == "AXRole":
+                return "AXWebArea" if el == 60 else "AXGroup"
+    assert H._in_web(Ops(), 0) and not H._in_web(Ops(), 61)
+
+
+def _note_area(world, value, caret):
+    f = world.app_elements[400].attrs["AXFocusedUIElement"]
+    f.attrs.update({"AXRole": "AXTextArea", "AXValue": value, "AXSelectedTextRange": (caret, 0)})
+    return f
+
+
+def test_goal_typing_into_a_note_that_changes_the_text_is_not_typed_twice(world, screen, hands, monkeypatch):
+    """Practice Mac 12-18: Notes took the AX insert but read back its own quotes, so keys typed the summary a
+    second time (and again after select all). A value that changed took the insert."""
+    f = _note_area(world, "", 0)
+    typed, real = [], hands.ops.set_attr
+    monkeypatch.setattr(hands.ops, "type_text", lambda t: typed.append(t))
+
+    def set_attr(el, name, value):
+        if name == "AXSelectedText":
+            el.attrs["AXValue"] = el.attrs["AXValue"] + value.replace("'", "\u2019")
+        return real(el, name, value)
+    monkeypatch.setattr(hands.ops, "set_attr", set_attr)
+    hands.goal_steps = True
+    r = hands.execute(hands.plan(cand(screen, "route:type"), screen, "type it's tiny"), dry_run=False)
+    assert r.status == H.DONE and typed == [] and f.attrs["AXValue"] == "it\u2019s tiny"
+    assert r.post_check.startswith("text inserted")
+
+
+def test_goal_text_added_to_the_end_of_a_note_starts_on_a_new_line(world, screen, hands):
+    """Owner's Mac 12-18: an added line glued onto the last one ('...62/55Apple Fifth Avenue')."""
+    _note_area(world, "Lisbon 62/55", 12)
+    hands.goal_steps = True
+    hands.execute(hands.plan(cand(screen, "route:type"), screen, "type Apple Fifth Avenue"), dry_run=False)
+    assert world.set_calls[-1][1:] == ("AXSelectedText", "\napple fifth avenue")
+    _note_area(world, "Lisbon 62/55\n", 13)
+    hands.execute(hands.plan(cand(screen, "route:type"), screen, "type Apple Fifth Avenue"), dry_run=False)
+    assert world.set_calls[-1][1:] == ("AXSelectedText", "apple fifth avenue")
+    hands.goal_steps = False                              # one-step dictation: a space, as before
+    _note_area(world, "Lisbon 62/55", 12)
+    hands.execute(hands.plan(cand(screen, "route:type"), screen, "type Apple"), dry_run=False)
+    assert world.set_calls[-1][1:] == ("AXSelectedText", " apple")
+
+
+def test_goal_focus_into_a_note_puts_the_caret_at_the_end(world, hands, monkeypatch):
+    """Owner's Mac 12-18: a click into a note left the caret at its start; the added text went in front."""
+    keys = []
+    monkeypatch.setattr(hands.ops, "key", lambda combo: keys.append(combo))
+    area = type("E", (), {})()
+    vals = {"AXRole": "AXTextArea", "AXValue": "Lisbon 62/55"}
+    monkeypatch.setattr(hands.ops, "attr", lambda el, name: vals.get(name))
+    monkeypatch.setattr(hands.ops, "selection", lambda el: (0, 0))
+    hands.goal_steps = True
+    assert "caret moved to the end" in hands._caret_to_end(area) and keys == ["cmd-down"]
+    monkeypatch.setattr(hands.ops, "selection", lambda el: (0, 12))       # selected: a replace, leave it
+    assert hands._caret_to_end(area) == "" and keys == ["cmd-down"]
+    monkeypatch.setattr(hands.ops, "selection", lambda el: (12, 0))
+    assert "at the end" in hands._caret_to_end(area) and keys == ["cmd-down"]
+    vals["AXValue"] = ""
+    assert hands._caret_to_end(area) == ""
+
+
+def test_goal_keys_typing_presses_return_for_a_line_break():
+    """Owner's Mac 12-18: a key event carrying a line break made Notes type the rest of the text twice."""
+    class O:
+        def __init__(self):
+            self.out = []
+
+        def key(self, combo):
+            self.out.append(("key", combo))
+
+        def type_text(self, t):
+            self.out.append(("text", t))
+    o = O()
+    H._type_lines(o, "\nApple Fifth Avenue: 767 Fifth Avenue\nNY")
+    assert o.out == [("key", "return"), ("text", "Apple Fifth Avenue: 767 Fifth Avenue"), ("key", "return"),
+                     ("text", "NY")]
+
+
+def test_goal_candidates_leave_out_opendive_itself():
+    from fastcu.goal import prompt as GP
+    assert not GP.runnable(Candidate("app:OpenDive", "app", "OpenDive"))
+    assert not GP.runnable(Candidate("menu:opendive.settings", "menu", "OpenDive > Settings", app="OpenDive"))
+    assert GP.runnable(Candidate("app:Notes", "app", "Notes"))

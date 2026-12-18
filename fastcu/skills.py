@@ -9,6 +9,13 @@ are off entirely unless a memory is in use (`use`): every offline evaluation run
   "write a draft to siobhan"         the same route on Gmail's compose address with To filled in, AT the
                                     name when the memory has that person's email. It is a DRAFT: nothing
                                     here presses Send, and no rule or route in fastcu does.
+  "text siobhan that I'm on my way"  Messages opens the chat with that person (the memory's phone number, else
+                                    email) with the text typed in. NOT sent: the owner presses Return or says
+                                    "send it" ("Type it, wait for send"). Decided at the end of the
+                                    step (the text is free); "message sam ...", "send a text to sam saying ...",
+                                    "send sam a message ..." too
+  "send it"                         right after such a text, with Messages in front and the text still in its
+                                    field: Return in that field (the owner's own go)
   "open the downloads folder"       from any app (the Finder route is only offered with Finder in front): a
                                     folder of the home folder by its name, AT the word "folder"
   an unknown person, an address spoken out, "the" / "my" before a site, a name that is the start of a
@@ -78,7 +85,7 @@ def known_names(apps=()) -> list[str]:
     names and first names), its sites and app names, the built-in sites, and the installed apps given."""
     names: list[str] = []
     if _MEM is not None:
-        for p in _MEM.people:
+        for p in _MEM.everyone():
             names += [p, p.split()[0]]
         names += list(_MEM.names)
         names += list(_MEM.sites) + list(_MEM.apps) + list(_MEM.apps.values())
@@ -111,13 +118,14 @@ def browser() -> str | None:
 
 @dataclass
 class Skill:
-    kind: str                        # "site" | "draft" | "folder"
+    kind: str                        # "site" | "draft" | "folder" | "text" | "send"
     ready: bool                      # may be answered now (False: only once the end of the step is known)
     url: str = ""
     value: str = ""                  # what the address stands for: "gmail", "siobhan"
     what: str = ""                   # the plan's line
     label: tuple = ("", "")          # (present, past) for the interface
     problem: str = ""                # cannot be done: why (the plan fails with it)
+    body: str = ""                   # "text": what is typed into Messages (never sent here)
 
 
 def _tokens(words) -> tuple[list[str], list[str]]:
@@ -185,6 +193,164 @@ def _draft_person(toks: list[str]):
     return "partial" if i + 1 == n else i + 1
 
 
+TEXT_VERBS = frozenset(("text", "message", "imessage", "sms", "txt"))
+TEXT_NOUNS = frozenset(("text", "message", "imessage", "sms", "txt"))
+TEXT_DRAFT_VERBS = frozenset(("draft", "write", "compose", "start", "prepare", "type"))   # + a text / message to
+NOT_TEXT = frozenset(("edit", "size", "field", "box", "color", "colour", "style", "font", "speech", "editor"))
+# what joins the person and the words of the text: dropped ("text sam that I'm late" -> "I'm late")
+TEXT_JOINS = (("and", "tell", "them", "that"), ("and", "tell", "him", "that"), ("and", "tell", "her", "that"),
+              ("and", "tell", "them"), ("and", "tell", "him"), ("and", "tell", "her"), ("and", "say"),
+              ("to", "say"), ("saying", "that"), ("saying",), ("that",), ("say",), ("with",))
+SEND_IT = frozenset((("send",), ("send", "it"), ("send", "that"), ("send", "this"), ("send", "the", "text"),
+                     ("send", "the", "message"), ("send", "it", "now"), ("go", "ahead", "and", "send", "it"),
+                     ("yes", "send", "it"), ("send", "the", "text", "message")))
+
+
+SEND_NOT_PERSON = frozenset("it that this the me them him her email mail an a".split())
+
+
+def _text_at(toks: list[str]):
+    """None: not a text command. "partial": could still become one. Else the index where the person starts."""
+    n = len(toks)
+    if n == 0:
+        return None
+    if toks[0] in TEXT_VERBS:
+        if n == 1:
+            return "partial"
+        if toks[1] in NOT_TEXT or (toks[0] == "message" and toks[1] in ("search", "list", "view", "app")):
+            return None
+        i = 2 if toks[1] == "to" else 1
+        return "partial" if i == n else i
+    if toks[0] in TEXT_DRAFT_VERBS:                            # "draft a text to sam saying ..." (12-18)
+        i = 1
+        if i < n and toks[i] == "me":
+            i += 1
+        if i < n and toks[i] in ("a", "an"):
+            i += 1
+        if i == n:
+            return "partial"
+        if toks[i] not in TEXT_NOUNS or toks[i] == "message":   # "write a message to sam": mail or text, models
+            return None
+        i += 1
+        if i < n and toks[i] == "message":
+            i += 1
+        if i == n:
+            return "partial"
+        if toks[i] != "to":
+            return None
+        return "partial" if i + 1 == n else i + 1
+    if toks[0] != "send":
+        return None
+    if n == 1:
+        return "partial"
+    i = 1
+    if toks[i] in ("a", "an"):
+        i += 1
+        if i == n:
+            return "partial"
+        if toks[i] not in TEXT_NOUNS:
+            return None
+        i += 1
+        if i < n and toks[i] == "message":
+            i += 1                                             # "send a text message to"
+        if i == n:
+            return "partial"
+        if toks[i] != "to":
+            return None
+        return "partial" if i + 1 == n else i + 1
+    if toks[i] in TEXT_NOUNS and i + 1 < n and toks[i + 1] == "to":     # "send text to sam"
+        return "partial" if i + 2 == n else i + 2
+    return ("send-person", i)                                  # "send sam a text ...": checked in _text
+
+
+def _join_at(toks: list[str], at: int):
+    """(index of the first word of the text, index of the join word) after the person, or None."""
+    for i in range(at + 1, len(toks)):
+        for j in TEXT_JOINS:
+            if tuple(toks[i:i + len(j)]) == j:
+                return i + len(j), i
+    return None
+
+
+def messages_url(handle: str, body: str = "") -> str:
+    """Messages' own address for a new message to `handle` (a phone number: sms:, an email: imessage:) with the
+    text in its field. Opening it sends nothing."""
+    scheme = "imessage:" if "@" in handle else "sms:"
+    url = scheme + urllib.parse.quote(handle, safe="@+")
+    return url + ("&body=" + urllib.parse.quote(body, safe="") if body else "")
+
+
+def _text(toks, raws, at, mem: M.Memory) -> Skill | None:
+    after_person = None
+    if isinstance(at, tuple):                                  # "send sam a text (saying) ..."
+        start = at[1]
+        for k in range(min(4, len(toks) - start), 0, -1):
+            rest = toks[start + k:]
+            if rest[:1] in (["a"], ["an"]) and rest[1:2] and rest[1] in TEXT_NOUNS:
+                after_person = start + k + 2 + (1 if rest[2:3] == ["message"] else 0)
+                break
+            if not rest:
+                break
+        if after_person is None:
+            return None
+        at, names = start, [(" ".join(toks[start:after_person - 2 - (1 if toks[after_person - 1] == "message" else 0)]))]
+    hit, end = None, None
+    join = _join_at(toks, at)
+    if after_person is not None:
+        name = names[0]
+        hit = mem.contact(name)
+        end = after_person
+        j = next((len(jj) for jj in TEXT_JOINS if tuple(toks[end:end + len(jj)]) == jj), 0)
+        body_from = end + j
+    else:
+        stop = join[1] if join else len(toks)
+        for k in range(min(4, stop - at), 0, -1):          # the longest known name the words start with
+            name = " ".join(toks[at:at + k])
+            got = mem.contact(name, loose=at + k == stop)
+            if got is not None:
+                hit, end = got, at + k
+                break
+        if hit is None:
+            name = " ".join(toks[at:stop]) if join else " ".join(toks[at:at + 1])
+            end = stop if join else at + 1
+        body_from = join[0] if join and join[1] == end else end
+    body = " ".join(raws[body_from:]).strip()
+    if hit is None:
+        show = M.show_name(name)
+        return Skill("text", False, "", name, f"Messages: a text to {show} (not sent)",
+                     (f"Text {show}", f"Typed a text to {show}"), body=body,
+                     problem=f"no number saved for {show}; add them in Settings › Memory, or say “remember that "
+                             f"{show}’s number is …”")
+    stored, handle = hit
+    show = M.show_name(stored)
+    what = f"Messages: a text to {show} ({M.show_phone(handle)})" + (f": {body!r}" if body else "") + \
+        " - typed, NOT sent"
+    return Skill("text", False, messages_url(handle, body), stored, what,
+                 (f"Text {show}", f"Typed a text to {show}. Press Return or say “send it”"), body=body)
+
+
+_LAST_TEXT: dict = {}                 # the last text typed into Messages: {"t": monotonic, "body": ..., "to": ...}
+SEND_WINDOW_S = 600.0
+
+
+def typed_text(body: str, to: str) -> None:
+    """Hands typed a text into Messages (not sent): "send it" may press Return for it for a while."""
+    import time
+    _LAST_TEXT.clear()
+    _LAST_TEXT.update(t=time.monotonic(), body=body, to=to)
+
+
+def pending_text() -> dict | None:
+    import time
+    if _LAST_TEXT and time.monotonic() - _LAST_TEXT["t"] <= SEND_WINDOW_S:
+        return dict(_LAST_TEXT)
+    return None
+
+
+def sent_text() -> None:
+    _LAST_TEXT.clear()
+
+
 def compose_url(email: str, mem: M.Memory | None = None) -> str:
     """Gmail's compose window with To filled in (it becomes a draft there; nothing is sent)."""
     base = (mem.sites.get("gmail") if mem is not None else None) or GMAIL
@@ -195,7 +361,7 @@ def compose_url(email: str, mem: M.Memory | None = None) -> str:
 
 def _draft(toks, raws, at: int, mem: M.Memory) -> Skill:
     said = " ".join(toks[at:])
-    typed = M.spoken_email(" ".join(raws[at:]))
+    typed = M.leading_email(" ".join(raws[at:]))
     if typed is not None:                                       # an address said or typed out: its end is not known
         return Skill("draft", False, compose_url(typed, mem), typed, f"new Gmail draft to {typed} (not sent)",
                      (f"Start a draft to {typed}", f"Started a draft to {typed}"))
@@ -260,10 +426,39 @@ def parse(words) -> Skill | None:
     if mem is None:
         return None
     toks, raws = _tokens(words)
+    if tuple(toks) in SEND_IT and pending_text() is not None:
+        last = pending_text()
+        show = M.show_name(last["to"])
+        return Skill("send", False, "", last["to"], f"Messages: press Return to send the text to {show}",
+                     (f"Send the text to {show}", f"Sent the text to {show}"), body=last["body"])
+    t_at = _text_at(toks)
+    if t_at is not None and t_at != "partial":
+        sk = _text(toks, raws, t_at, mem)
+        if sk is not None:
+            return sk
     at = _draft_person(toks)
     if isinstance(at, int):
         return _draft(toks, raws, at, mem)
+    if at == "partial" and _bare_draft(toks):                  # "compose an email": a new draft, no one in To
+        return Skill("draft", False, compose_url("", mem), "", "new Gmail draft (not sent)",
+                     ("Start a draft", "Started a draft"))
     return (_site(toks, mem) or _folder(toks)) if at is None else None
+
+
+def _bare_draft(toks: list[str]) -> bool:
+    """A whole mail draft command with no one named yet ("compose an email", "write a new email in gmail"): if
+    the step ends here it is a blank draft (owner 12-18: "compose an email" went to an old compose tab). Decided
+    only at the step's end, so "... to sam" still names someone."""
+    return bool(toks) and toks[-1] not in ("to", "for", "in") and bool({"email", "mail", "gmail"} & set(toks)) \
+        and isinstance(_draft_person(toks + ["to", "x"]), int)                  # "write a draft" alone is not one
+
+
+def in_text_body(words) -> bool:
+    """The words are a text command whose text has begun ("text sam that I'm"): connectives are its words."""
+    if _MEM is None:
+        return False
+    sk = parse([str(w) for w in words])
+    return sk is not None and sk.kind == "text" and bool(sk.body)
 
 
 def holding(words) -> bool:
@@ -271,7 +466,21 @@ def holding(words) -> bool:
     if _MEM is None:
         return False
     toks, _ = _tokens(words)
-    return _draft_person(toks) == "partial"
+    if tuple(toks) in SEND_IT:
+        return pending_text() is not None
+    at = _text_at(toks)
+    if isinstance(at, tuple):          # "send sam ...": a text only once "a text" / "a message" follows the name
+        rest = toks[at[1]:]
+        return any(t in ("a", "an") and rest[j + 1:j + 2] and rest[j + 1] in TEXT_NOUNS for j, t in enumerate(rest)) \
+            or (len(rest) <= 3 and rest[0] not in SEND_NOT_PERSON)
+    return _draft_person(toks) == "partial" or at is not None   # a text is free words: decided at the step's end
+
+
+def partial(words) -> bool:
+    """The words so far are the start of a mail draft or a text command and no more ("draft an email",
+    "write a draft to", "send a text"): the command is held open at a pause. Works without a memory file."""
+    toks, _ = _tokens(words)
+    return _draft_person(toks) == "partial" or _text_at(toks) == "partial"
 
 
 def route_id(candidates) -> str | None:
@@ -302,10 +511,10 @@ def memory_command(words) -> str | None:
 
 # A person's name is expected after these words: only there is a heard word matched to a stored name by sound
 # (anywhere else "see his" would become a name). What [names] says is heard for a name is replaced anywhere.
-NAME_AFTER = frozenset("hi hey hello dear thanks email message ask tell call cc ping text".split())
+NAME_AFTER = frozenset("hi hey hello dear thanks email message ask tell call cc ping text imessage txt".split())
 NAME_AFTER_2 = frozenset((a, b) for a, b in (
     ("draft", "to"), ("email", "to"), ("message", "to"), ("mail", "to"), ("reply", "to"), ("send", "to"),
-    ("search", "for"), ("look", "for"), ("thanks", "to"), ("note", "to")))
+    ("search", "for"), ("look", "for"), ("thanks", "to"), ("note", "to"), ("text", "to"), ("send", "to")))
 
 
 # Words said before a command that are no part of it (owner, 2026-12-15: "Sometimes ill say filler words like
@@ -389,7 +598,7 @@ def rewrite_heard(hyp):
     name by letters or sound right after a word a name follows ("draft to", "search for", "hi")."""
     mem = _MEM
     hyp = first_word_heard(hyp)
-    if mem is None or not hyp or not (mem.names or mem.people):
+    if mem is None or not hyp or not (mem.names or mem.people or mem.phones):
         return hyp
     heard, words, out, i = mem.heard_as(), [w for w, _ in hyp], [], 0
     while i < len(words):
@@ -398,7 +607,7 @@ def rewrite_heard(hyp):
             if i + n <= len(words) and tuple(words[i:i + n]) in heard:
                 hit = (n, heard[tuple(words[i:i + n])])
                 break
-        if hit is None and mem.people and out and (
+        if hit is None and (mem.people or mem.phones) and out and (
                 out[-1][0] in NAME_AFTER or tuple(w for w, _ in out[-2:]) in NAME_AFTER_2):
             for n in (3, 2, 1):
                 if i + n <= len(words):

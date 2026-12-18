@@ -3,7 +3,8 @@
     live_traces/session-20261208-101500.jsonl      (the folder ignores itself: a .gitignore with *)
 
 PRIVACY: a trace holds what was on the screen (every candidate label of every capture) and every
-word typed or said. It never leaves the Mac and is never committed. What can be sent back is the
+word typed or said. It never leaves the Mac and is never committed; traces older than KEEP_DAYS (7) are
+deleted when a new session starts. What can be sent back is the
 summary (`python -m fastcu.live --summarize FILE`): counts and timings, no text.
 
 Events (field "event"): session (config), capture (the Context, front app, timings), word,
@@ -23,6 +24,7 @@ from dataclasses import asdict
 from datetime import datetime
 
 DEFAULT_DIR = "live_traces"
+KEEP_DAYS = 7          # older session traces are deleted when a new session starts (owner 12-18: capped history)
 SELF_IGNORE = "# private: screen text and what was said; never commit, never upload\n*\n"
 
 
@@ -36,6 +38,7 @@ class Trace:
             if not os.path.exists(gi):
                 with open(gi, "w") as f:
                     f.write(SELF_IGNORE)
+            prune(folder, KEEP_DAYS)
             self.path = os.path.join(folder, f"session-{(now or datetime.now()):%Y%m%d-%H%M%S}.jsonl")
         self.events: list[dict] = []
 
@@ -46,6 +49,27 @@ class Trace:
             with open(self.path, "a") as f:
                 f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
         return rec
+
+
+def prune(folder: str, days: float, now: float | None = None) -> int:
+    """Delete this folder's session traces (session-*.jsonl) last written more than `days` ago. Returns how many."""
+    cut = (time.time() if now is None else now) - days * 86400
+    n = 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    for name in names:
+        if not (name.startswith("session-") and name.endswith(".jsonl")):
+            continue
+        path = os.path.join(folder, name)
+        try:
+            if os.path.getmtime(path) < cut:
+                os.remove(path)
+                n += 1
+        except OSError:
+            pass
+    return n
 
 
 def decision_record(d) -> dict:

@@ -952,7 +952,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 0.6, "state": "listening", "prev": "idle"},
   {"v": 1, "type": "command", "t": 1.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 1.1, "i": 0, "text": "open", "revised": false},
-  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 1.5, "i": 1, "text": "spotify", "revised": false},
   {"v": 1, "type": "action", "t": 1.503, "id": 1, "candidate": "app:Spotify", "kind": "app", "tier": "look", "label": "Open Spotify", "past": "Opened Spotify", "would": "Would open Spotify", "app": "Spotify", "rect": null, "words": [0, 1], "trigger": 1, "own": true, "end_signal": null, "who": "rule:app", "mode": "act"},
   {"v": 1, "type": "timing", "t": 1.503, "action": 1, "word_to_action_ms": 3.0, "own": true},
@@ -960,7 +960,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "result", "t": 2.283, "action": 1, "status": "done", "label": "Opened Spotify", "why": "", "reason": "", "ms": 480.0},
   {"v": 1, "type": "state", "t": 2.283, "state": "listening", "prev": "acting"},
   {"v": 1, "type": "word", "t": 2.583, "i": 2, "text": "and", "revised": false},
-  {"v": 1, "type": "step", "t": 2.943, "step": 1, "app": "Spotify", "candidates": 51, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 2.943, "step": 1, "app": "Spotify", "candidates": 59, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 2.946, "i": 3, "text": "play", "revised": false},
   {"v": 1, "type": "word", "t": 2.949, "i": 4, "text": "some", "revised": false},
   {"v": 1, "type": "word", "t": 3.1, "i": 5, "text": "music", "revised": false},
@@ -975,11 +975,11 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 5.559, "state": "idle", "prev": "listening"}
  ],
  "log": [
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 open           -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 spotify        -> app:Spotify  (rule:app)  [gate closed, ACTED ON ITS OWN]  small 3 ms",
   "  [done] open -a /Applications/Spotify.app [front app is 'Spotify']  (480 ms)",
-  "  [screen] Spotify: 51 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Spotify: 59 candidates (capture 170 ms, encode 190 ms)",
   "   1 and            -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 play           -> wait  (gate)  [gate closed]  small 3 ms",
   "   3 some           -> wait  (gate)  [gate closed]  small 3 ms",
@@ -1089,7 +1089,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 0.6, "state": "listening", "prev": "idle"},
   {"v": 1, "type": "command", "t": 1.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 1.1, "i": 0, "text": "type", "revised": false},
-  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "TextEdit", "candidates": 50, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "TextEdit", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 1.5, "i": 1, "text": "i", "revised": false},
   {"v": 1, "type": "state", "t": 1.503, "state": "thinking", "prev": "listening"},
   {"v": 1, "type": "state", "t": 1.769, "state": "listening", "prev": "thinking"},
@@ -1123,7 +1123,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 7.474, "state": "idle", "prev": "listening"}
  ],
  "log": [
-  "  [screen] TextEdit: 50 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] TextEdit: 58 candidates (capture 170 ms, encode 190 ms)",
   "   1 type           -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 i              -> wait  (2b:hold-text)  [gate open, 2B: route:type]  small 3 ms  big 266 ms",
   "  [typing] start: type into the focused field of TextEdit",
@@ -1253,7 +1253,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 0.6, "state": "listening", "prev": "idle"},
   {"v": 1, "type": "command", "t": 1.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 1.1, "i": 0, "text": "go", "revised": false},
-  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 1.5, "i": 1, "text": "back", "revised": false},
   {"v": 1, "type": "state", "t": 1.503, "state": "thinking", "prev": "listening"},
   {"v": 1, "type": "state", "t": 1.769, "state": "listening", "prev": "thinking"},
@@ -1265,7 +1265,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "command", "t": 2.079, "phase": "end", "utterance": "go back", "stopped": false},
   {"v": 1, "type": "command", "t": 3.679, "phase": "start"},
   {"v": 1, "type": "word", "t": 3.679, "i": 0, "text": "make", "revised": false},
-  {"v": 1, "type": "step", "t": 4.039, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 4.039, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 4.079, "i": 1, "text": "a", "revised": false},
   {"v": 1, "type": "word", "t": 4.479, "i": 2, "text": "new", "revised": false},
   {"v": 1, "type": "word", "t": 4.879, "i": 3, "text": "folder", "revised": false},
@@ -1280,11 +1280,11 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 7.284, "state": "idle", "prev": "listening"}
  ],
  "log": [
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 go             -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 back           -> el:back-1  (2b:act)  [gate open, 2B: el:back-1, ACTED ON ITS OWN]  small 3 ms  big 266 ms",
   "  [done] press button 'Back'  (10 ms)",
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 make           -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 a              -> wait  (gate)  [gate closed]  small 3 ms",
   "   3 new            -> wait  (gate)  [gate closed]  small 3 ms",
@@ -1396,7 +1396,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 0.6, "state": "listening", "prev": "idle"},
   {"v": 1, "type": "command", "t": 1.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 1.1, "i": 0, "text": "empty", "revised": false},
-  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 1.5, "i": 1, "text": "the", "revised": false},
   {"v": 1, "type": "word", "t": 1.9, "i": 2, "text": "trash", "revised": false},
   {"v": 1, "type": "state", "t": 1.903, "state": "thinking", "prev": "listening"},
@@ -1413,7 +1413,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "command", "t": 4.105, "phase": "end", "utterance": "empty the trash", "stopped": false},
   {"v": 1, "type": "command", "t": 5.705, "phase": "start"},
   {"v": 1, "type": "word", "t": 5.705, "i": 0, "text": "run", "revised": false},
-  {"v": 1, "type": "step", "t": 6.065, "step": 0, "app": "Terminal", "candidates": 50, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 6.065, "step": 0, "app": "Terminal", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 6.105, "i": 1, "text": "git", "revised": false},
   {"v": 1, "type": "state", "t": 6.108, "state": "thinking", "prev": "listening"},
   {"v": 1, "type": "state", "t": 6.374, "state": "listening", "prev": "thinking"},
@@ -1439,13 +1439,13 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 10.973, "state": "idle", "prev": "listening"}
  ],
  "log": [
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 empty          -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 the            -> wait  (gate)  [gate closed]  small 3 ms",
   "   3 trash          -> wait  (2b:wait)  [gate open, 2B: menu:finder.finder.empty_trash]  small 3 ms  big 266 ms",
   "   3 trash          -> menu:finder.finder.empty_trash  (2b:end) [end_of_speech, for 'empty the trash']  [gate open, 2B: menu:finder.finder.empty_trash, acted at the end signal (end_of_speech)]",
   "  [done] menu Finder > Empty Trash…  (5 ms)",
-  "  [screen] Terminal: 50 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Terminal: 58 candidates (capture 170 ms, encode 190 ms)",
   "   1 run            -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 git            -> wait  (2b:hold-text)  [gate open, 2B: route:terminal.run]  small 3 ms  big 266 ms",
   "  [typing] start: Terminal: type at the prompt",
@@ -1564,7 +1564,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 0.6, "state": "listening", "prev": "idle"},
   {"v": 1, "type": "command", "t": 1.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 1.1, "i": 0, "text": "open", "revised": false},
-  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 1.5, "i": 1, "text": "spotify", "revised": false},
   {"v": 1, "type": "action", "t": 1.503, "id": 1, "candidate": "app:Spotify", "kind": "app", "tier": "look", "label": "Open Spotify", "past": "Opened Spotify", "would": "Would open Spotify", "app": "Spotify", "rect": null, "words": [0, 1], "trigger": 1, "own": true, "end_signal": null, "who": "rule:app", "mode": "act"},
   {"v": 1, "type": "timing", "t": 1.503, "action": 1, "word_to_action_ms": 3.0, "own": true},
@@ -1572,7 +1572,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "result", "t": 2.283, "action": 1, "status": "done", "label": "Opened Spotify", "why": "", "reason": "", "ms": 480.0},
   {"v": 1, "type": "state", "t": 2.283, "state": "listening", "prev": "acting"},
   {"v": 1, "type": "word", "t": 2.583, "i": 2, "text": "and", "revised": false},
-  {"v": 1, "type": "step", "t": 2.943, "step": 1, "app": "Spotify", "candidates": 51, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 2.943, "step": 1, "app": "Spotify", "candidates": 59, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 2.946, "i": 3, "text": "turn", "revised": false},
   {"v": 1, "type": "word", "t": 2.949, "i": 4, "text": "on", "revised": false},
   {"v": 1, "type": "word", "t": 3.1, "i": 5, "text": "do", "revised": false},
@@ -1588,7 +1588,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "command", "t": 4.4, "phase": "end", "utterance": "open spotify and turn on do not disturb", "stopped": false},
   {"v": 1, "type": "command", "t": 6.0, "phase": "start"},
   {"v": 1, "type": "word", "t": 6.0, "i": 0, "text": "go", "revised": false},
-  {"v": 1, "type": "step", "t": 6.36, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 6.36, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 6.4, "i": 1, "text": "to", "revised": false},
   {"v": 1, "type": "word", "t": 6.8, "i": 2, "text": "the", "revised": false},
   {"v": 1, "type": "word", "t": 7.2, "i": 3, "text": "taxes", "revised": false},
@@ -1604,11 +1604,11 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 9.7, "state": "idle", "prev": "listening"}
  ],
  "log": [
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 open           -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 spotify        -> app:Spotify  (rule:app)  [gate closed, ACTED ON ITS OWN]  small 3 ms",
   "  [done] open -a /Applications/Spotify.app [front app is 'Spotify']  (480 ms)",
-  "  [screen] Spotify: 51 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Spotify: 59 candidates (capture 170 ms, encode 190 ms)",
   "   1 and            -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 turn           -> wait  (gate)  [gate closed]  small 3 ms",
   "   3 on             -> wait  (gate)  [gate closed]  small 3 ms",
@@ -1617,7 +1617,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   "   6 disturb        -> wait  (2b:wait)  [gate open, 2B: sys:do_not_disturb]  small 3 ms  big 266 ms",
   "   6 disturb        -> sys:do_not_disturb  (2b:end) [end_of_speech, for 'and turn on do not disturb']  [gate open, 2B: sys:do_not_disturb, acted at the end signal (end_of_speech)]",
   "  [unsupported] Turn Do Not Disturb on or off: no public API; a Shortcuts shortcut could do it (owner's choice)  (0 ms)",
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 go             -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 to             -> wait  (gate)  [gate closed]  small 3 ms",
   "   3 the            -> wait  (gate)  [gate closed]  small 3 ms",
@@ -1730,7 +1730,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 0.6, "state": "listening", "prev": "idle"},
   {"v": 1, "type": "command", "t": 1.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 1.1, "i": 0, "text": "type", "revised": false},
-  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "TextEdit", "candidates": 50, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "TextEdit", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 1.5, "i": 1, "text": "out", "revised": false},
   {"v": 1, "type": "state", "t": 1.503, "state": "thinking", "prev": "listening"},
   {"v": 1, "type": "state", "t": 1.769, "state": "listening", "prev": "thinking"},
@@ -1751,13 +1751,13 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "typing", "t": 4.177, "action": 1, "phase": "update", "text": "out a reply to the last", "target": "type into the focused field of TextEdit", "enter": false, "live": "type", "removed": 0, "reason": ""},
   {"v": 1, "type": "typing", "t": 4.584, "action": 1, "phase": "cancel", "text": "", "target": "type into the focused field of TextEdit", "enter": false, "live": "type", "removed": 23, "reason": ""},
   {"v": 1, "type": "state", "t": 4.584, "state": "handed_off", "prev": "typing"},
-  {"v": 1, "type": "handoff", "t": 4.584, "text": "type out a reply to the last email", "connected": false, "route": "local", "note": "Needs the online agent. Local only is on."},
+  {"v": 1, "type": "handoff", "t": 4.584, "text": "type out a reply to the last email", "connected": false, "route": "local", "note": "This needs an online model. Turn on hand-off in Settings."},
   {"v": 1, "type": "command", "t": 4.584, "phase": "end", "utterance": "type out a reply to the last email", "stopped": false},
   {"v": 1, "type": "state", "t": 4.584, "state": "listening", "prev": "handed_off"},
   {"v": 1, "type": "state", "t": 6.184, "state": "idle", "prev": "listening"}
  ],
  "log": [
-  "  [screen] TextEdit: 50 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] TextEdit: 58 candidates (capture 170 ms, encode 190 ms)",
   "   1 type           -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 out            -> wait  (2b:hold-text)  [gate open, 2B: route:type]  small 3 ms  big 266 ms",
   "  [typing] start: type into the focused field of TextEdit",
@@ -1883,7 +1883,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 0.6, "state": "listening", "prev": "idle"},
   {"v": 1, "type": "command", "t": 1.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 1.1, "i": 0, "text": "go", "revised": false},
-  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 1.5, "i": 1, "text": "back", "revised": false},
   {"v": 1, "type": "state", "t": 1.503, "state": "thinking", "prev": "listening"},
   {"v": 1, "type": "state", "t": 1.769, "state": "listening", "prev": "thinking"},
@@ -1895,7 +1895,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "command", "t": 2.0, "phase": "end", "utterance": "go back", "stopped": false},
   {"v": 1, "type": "command", "t": 3.6, "phase": "start"},
   {"v": 1, "type": "word", "t": 3.6, "i": 0, "text": "open", "revised": false},
-  {"v": 1, "type": "step", "t": 3.96, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 3.96, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 4.0, "i": 1, "text": "spotify", "revised": false},
   {"v": 1, "type": "action", "t": 4.003, "id": 2, "candidate": "app:Spotify", "kind": "app", "tier": "look", "label": "Open Spotify", "past": "Opened Spotify", "would": "Would open Spotify", "app": "Spotify", "rect": null, "words": [0, 1], "trigger": 1, "own": true, "end_signal": null, "who": "rule:app", "mode": "show"},
   {"v": 1, "type": "timing", "t": 4.003, "action": 2, "word_to_action_ms": 3.0, "own": true},
@@ -1905,7 +1905,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "command", "t": 4.5, "phase": "end", "utterance": "open spotify", "stopped": false},
   {"v": 1, "type": "command", "t": 6.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 6.1, "i": 0, "text": "empty", "revised": false},
-  {"v": 1, "type": "step", "t": 6.46, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 6.46, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 6.5, "i": 1, "text": "the", "revised": false},
   {"v": 1, "type": "word", "t": 6.9, "i": 2, "text": "trash", "revised": false},
   {"v": 1, "type": "state", "t": 6.903, "state": "thinking", "prev": "listening"},
@@ -1920,15 +1920,15 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 9.0, "state": "idle", "prev": "listening"}
  ],
  "log": [
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 go             -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 back           -> el:back-1  (2b:act)  [gate open, 2B: el:back-1, ACTED ON ITS OWN]  small 3 ms  big 266 ms",
   "  [dry_run] press button 'Back'  (0 ms)",
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 open           -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 spotify        -> app:Spotify  (rule:app)  [gate closed, ACTED ON ITS OWN]  small 3 ms",
   "  [dry_run] open -a /Applications/Spotify.app  (0 ms)",
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 empty          -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 the            -> wait  (gate)  [gate closed]  small 3 ms",
   "   3 trash          -> wait  (2b:wait)  [gate open, 2B: menu:finder.finder.empty_trash]  small 3 ms  big 266 ms",
@@ -2040,7 +2040,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 0.6, "state": "listening", "prev": "idle"},
   {"v": 1, "type": "command", "t": 1.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 1.1, "i": 0, "text": "plan", "revised": false},
-  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 1.5, "i": 1, "text": "my", "revised": false},
   {"v": 1, "type": "word", "t": 1.9, "i": 2, "text": "week", "revised": false},
   {"v": 1, "type": "word", "t": 2.3, "i": 3, "text": "and", "revised": false},
@@ -2051,13 +2051,13 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "word", "t": 3.1, "i": 5, "text": "dinner", "revised": false},
   {"v": 1, "type": "word", "t": 3.5, "i": 6, "text": "on", "revised": false},
   {"v": 1, "type": "word", "t": 3.9, "i": 7, "text": "friday", "revised": false},
-  {"v": 1, "type": "handoff", "t": 4.4, "text": "plan my week and book dinner on friday", "connected": false, "route": "local", "note": "Needs the online agent. Local only is on."},
+  {"v": 1, "type": "handoff", "t": 4.4, "text": "plan my week and book dinner on friday", "connected": false, "route": "local", "note": "This needs an online model. Turn on hand-off in Settings."},
   {"v": 1, "type": "command", "t": 4.4, "phase": "end", "utterance": "plan my week and book dinner on friday", "stopped": false},
   {"v": 1, "type": "state", "t": 4.4, "state": "listening", "prev": "handed_off"},
   {"v": 1, "type": "state", "t": 6.0, "state": "idle", "prev": "listening"}
  ],
  "log": [
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 plan           -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 my             -> wait  (gate)  [gate closed]  small 3 ms",
   "   3 week           -> wait  (gate)  [gate closed]  small 3 ms",
@@ -2169,7 +2169,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 0.6, "state": "listening", "prev": "idle"},
   {"v": 1, "type": "command", "t": 1.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 1.1, "i": 0, "text": "clean", "revised": false},
-  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 1.5, "i": 1, "text": "up", "revised": false},
   {"v": 1, "type": "word", "t": 1.9, "i": 2, "text": "the", "revised": false},
   {"v": 1, "type": "word", "t": 2.3, "i": 3, "text": "screenshots", "revised": false},
@@ -2189,14 +2189,14 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "result", "t": 9.114, "action": 2, "status": "done", "label": "Typed “Screenshot”", "why": "", "reason": "", "ms": 8.0},
   {"v": 1, "type": "action", "t": 9.114, "id": 3, "candidate": "agent:3", "kind": "agent", "tier": null, "label": "Press Return", "past": "Pressed Return", "would": "Would press Return", "app": "Finder", "rect": null, "words": [], "trigger": null, "own": false, "end_signal": null, "who": "agent", "mode": "act"},
   {"v": 1, "type": "result", "t": 9.154, "action": 3, "status": "done", "label": "Pressed Return", "why": "", "reason": "", "ms": 40.0},
-  {"v": 1, "type": "action", "t": 11.554, "id": 4, "candidate": "agent:4", "kind": "agent", "tier": null, "label": "Press Cmd+A", "past": "Pressed Cmd+A", "would": "Would press Cmd+A", "app": "Finder", "rect": null, "words": [], "trigger": null, "own": false, "end_signal": null, "who": "agent", "mode": "act"},
-  {"v": 1, "type": "result", "t": 11.594, "action": 4, "status": "done", "label": "Pressed Cmd+A", "why": "", "reason": "", "ms": 40.0},
-  {"v": 1, "type": "action", "t": 13.994, "id": 5, "candidate": "agent:5", "kind": "agent", "tier": null, "label": "Press Cmd+Delete", "past": "Pressed Cmd+Delete", "would": "Would press Cmd+Delete", "app": "Finder", "rect": null, "words": [], "trigger": null, "own": false, "end_signal": null, "who": "agent", "mode": "act"},
-  {"v": 1, "type": "confirm", "t": 13.994, "id": 1, "action": 5, "what": "Press Cmd+Delete", "text": null, "reason": "Cmd-Delete moves the selection to the Trash, or deletes in some apps.", "asked": true},
+  {"v": 1, "type": "action", "t": 11.554, "id": 4, "candidate": "agent:4", "kind": "agent", "tier": null, "label": "Press ⌘A", "past": "Pressed ⌘A", "would": "Would press ⌘A", "app": "Finder", "rect": null, "words": [], "trigger": null, "own": false, "end_signal": null, "who": "agent", "mode": "act"},
+  {"v": 1, "type": "result", "t": 11.594, "action": 4, "status": "done", "label": "Pressed ⌘A", "why": "", "reason": "", "ms": 40.0},
+  {"v": 1, "type": "action", "t": 13.994, "id": 5, "candidate": "agent:5", "kind": "agent", "tier": null, "label": "Press ⌘Delete", "past": "Pressed ⌘Delete", "would": "Would press ⌘Delete", "app": "Finder", "rect": null, "words": [], "trigger": null, "own": false, "end_signal": null, "who": "agent", "mode": "act"},
+  {"v": 1, "type": "confirm", "t": 13.994, "id": 1, "action": 5, "what": "Press ⌘Delete", "text": null, "reason": "Cmd-Delete moves the selection to the Trash, or deletes in some apps.", "asked": true},
   {"v": 1, "type": "state", "t": 13.994, "state": "confirming", "prev": "acting"},
   {"v": 1, "type": "confirm_result", "t": 15.394, "id": 1, "answer": "yes"},
   {"v": 1, "type": "state", "t": 15.394, "state": "acting", "prev": "confirming"},
-  {"v": 1, "type": "result", "t": 15.434, "action": 5, "status": "done", "label": "Pressed Cmd+Delete", "why": "", "reason": "", "ms": 40.0},
+  {"v": 1, "type": "result", "t": 15.434, "action": 5, "status": "done", "label": "Pressed ⌘Delete", "why": "", "reason": "", "ms": 40.0},
   {"v": 1, "type": "agent", "t": 17.834, "phase": "end", "label": "claude-opus-5-5 · Anthropic API", "mode": "act", "text": "Moved the screenshots in Downloads to the Trash.", "status": "done", "steps": 5, "calls": 5, "input_tokens": 18000, "output_tokens": 450},
   {"v": 1, "type": "state", "t": 17.834, "state": "handed_off", "prev": "acting"},
   {"v": 1, "type": "command", "t": 17.834, "phase": "end", "utterance": "clean up the screenshots in this folder", "stopped": false},
@@ -2204,7 +2204,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 19.434, "state": "idle", "prev": "listening"}
  ],
  "log": [
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 clean          -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 up             -> wait  (gate)  [gate closed]  small 3 ms",
   "   3 the            -> wait  (gate)  [gate closed]  small 3 ms",
@@ -2323,7 +2323,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 0.6, "state": "listening", "prev": "idle"},
   {"v": 1, "type": "command", "t": 1.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 1.1, "i": 0, "text": "clean", "revised": false},
-  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 1.5, "i": 1, "text": "up", "revised": false},
   {"v": 1, "type": "word", "t": 1.9, "i": 2, "text": "the", "revised": false},
   {"v": 1, "type": "word", "t": 2.3, "i": 3, "text": "screenshots", "revised": false},
@@ -2348,7 +2348,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   {"v": 1, "type": "state", "t": 8.266, "state": "idle", "prev": "listening"}
  ],
  "log": [
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 clean          -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 up             -> wait  (gate)  [gate closed]  small 3 ms",
   "   3 the            -> wait  (gate)  [gate closed]  small 3 ms",
@@ -2450,7 +2450,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   function brief(s) { var i = s.lastIndexOf(" › "); return i >= 0 ? s.slice(i + 3) : lower(s); }   // "Choose Finder › Empty Trash…"
   function clip(s, n) { s = String(s || ""); return s.length <= n ? s : s.slice(0, n - 1).replace(/\s+$/, "") + "…"; }
   var MSG_MS = 3000, MSG_MIN_MS = 1400, MSG_BEAT_MS = 1400, HIDE_MS = 260, CAPTION_HOLD_MS = 1600;
-  var LOCAL_NOTE = "Needs the online agent. Local only is on.";
+  var LOCAL_NOTE = "This needs an online model. Turn on hand-off in Settings.";
   var AGENT_END = { done: "Done", shown: "Shown, nothing done", stopped: "Stopped", declined: "Cancelled",
                     limit: "Stopped at the limit", refused: "The model declined", max_tokens: "Answer cut off",
                     failed: "Couldn’t finish" };
@@ -2537,7 +2537,7 @@ window.FASTCU_DEMO_SCRIPTS = [
     });
     var r = { width: root.offsetWidth, height: root.offsetHeight };
     fastcu.send({ cmd: "layout", width: Math.ceil(r.width), height: Math.ceil(r.height), surfaces: this.shown ? surfaces : [],
-                  visible: this.shown });
+                  visible: this.shown, fading: !!(this.shown && this.hideTask) });
   };
 
   HUD.prototype.reportFocus = function (on) {
@@ -2755,7 +2755,7 @@ window.FASTCU_DEMO_SCRIPTS = [
       if (!e.removed || !act) return;
       var m = a && a.result && a.result.status === "declined" ? this.findMsg("declined:" + e.action) : null;
       if (m) { m.sub = "the typed text was removed"; if (m === this.msg) this.renderMsg(); }
-      else this.message("Took back the typed text");
+      // otherwise nothing to say: taking back its own text (a hand-off, a new reading) is housekeeping
     }
   };
 
@@ -2805,7 +2805,7 @@ window.FASTCU_DEMO_SCRIPTS = [
   // (the status the engine sends right after hello is not an answer to anything: silent).
   HUD.prototype.on_handoff_mode = function (e) {
     this.route = e;
-    if (fastcu.now() - (this.helloAt === undefined ? -1e9 : this.helloAt) < 250) return;
+    if (e.quiet || fastcu.now() - (this.helloAt === undefined ? -1e9 : this.helloAt) < 250) return;   // quiet: changed in Settings
     if (e.mode === "local" && !e.available && e.why) this.message("Staying local", { sub: e.why, key: "route" });
   };
 
@@ -2907,10 +2907,12 @@ window.FASTCU_DEMO_SCRIPTS = [
     // on screen or not
     var want = this.wanted();
     if (want) {
+      var wasFading = !!this.hideTask;
       fastcu.cancel(this.hideTask);
       this.hideTask = null;
       this.root.setAttribute("data-visible", "true");
       if (!this.shown) { this.shown = true; this.reportLayout(); }
+      else if (wasFading) this.reportLayout();   // back before it was gone: the shell's panel fades back in
     } else if (this.shown && !this.hideTask) {
       this.root.setAttribute("data-visible", "false");
       this.hideTask = fastcu.later(HIDE_MS, function () {
@@ -2920,6 +2922,7 @@ window.FASTCU_DEMO_SCRIPTS = [
         self.clearWords();
         self.reportLayout();
       });
+      this.reportLayout();                     // fading: the shell fades its material and shadow with the capsule
     }
   };
 
@@ -3332,10 +3335,10 @@ window.FASTCU_DEMO_SCRIPTS = [
       finder.rows = finder.rows.filter(function (r) { return r.name.toLowerCase().indexOf(q) >= 0; });
       finder.title.textContent = "Searching “" + finder.folder + "”";
       this.renderRows(finder);
-    } else if (a.label === "Press Cmd+A") {
+    } else if (a.label === "Press ⌘A") {
       finder.rows.forEach(function (r) { r.sel = true; });
       this.renderRows(finder);
-    } else if (a.label === "Press Cmd+Delete") {
+    } else if (a.label === "Press ⌘Delete") {
       finder.rows = finder.rows.filter(function (r) { return !r.sel; });
       this.renderRows(finder);
       this.trash.classList.remove("empty");

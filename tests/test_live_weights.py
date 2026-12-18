@@ -138,3 +138,36 @@ def test_cli_covers_the_pair_and_the_default_slot_filler(toy, tmp_path, monkeypa
     assert "runs/toy/best/model.pt" in out and "runs/slots-v2/final/encoder/model.safetensors" in out
     assert W.main(["--pair", "toy", "--slots", "none", "--check"]) == 1
     assert "slots-v2" not in capsys.readouterr().out
+
+
+def test_the_kinglet_repo_carries_every_live_default_file_in_its_own_layout():
+    from fastcu.live import pairs as PR
+    from fastcu.live import weights as W
+    live = set(W.files(PR.DEFAULT_PAIR)) | set(W.files(PR.DEFAULT_SLOTS)) | set(W.files(PR.DEFAULT_GOAL))
+    for rel in live:
+        repo, path = W.remote(rel, W.KINGLET_REPO)
+        assert repo == W.KINGLET_REPO and path.split("/")[0] in {"gate", "action", "multistep", "text"}, rel
+    assert W.remote("runs/rc-v3-bienc-s13/best/model.pt", W.KINGLET_REPO) == (W.KINGLET_REPO, "gate/model.pt")
+    # what the release does not carry comes from the research repo, under the local path
+    assert W.remote("runs/rc-v2-bienc-s13/best/model.pt", W.KINGLET_REPO) == (W.OLD_REPO, "runs/rc-v2-bienc-s13/best/model.pt")
+    assert W.remote("runs/goal-r2/meta.json", W.OLD_REPO) == (W.OLD_REPO, "runs/goal-r2/meta.json")
+
+
+def test_hf_fetch_puts_a_remapped_file_where_the_code_expects_it(tmp_path, monkeypatch):
+    import sys, types
+    from fastcu.live import weights as W
+    calls = []
+
+    def fake(repo, filename, local_dir, revision=None, dry_run=False, **kw):
+        calls.append((repo, filename, local_dir))
+        p = os.path.join(local_dir, filename)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w").write("x")
+        return p
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(hf_hub_download=fake))
+    out = W.hf_fetch(W.KINGLET_REPO, "runs/goal-r2/meta.json", str(tmp_path))
+    assert out == str(tmp_path / "runs/goal-r2/meta.json") and open(out).read() == "x"
+    assert calls[0][:2] == (W.KINGLET_REPO, "multistep/meta.json")
+    assert not (tmp_path / ".download" / "multistep" / "meta.json").exists()
+    W.hf_fetch(W.KINGLET_REPO, "runs/rc-v2-bienc-s13/best/meta.json", str(tmp_path))
+    assert calls[1] == (W.OLD_REPO, "runs/rc-v2-bienc-s13/best/meta.json", str(tmp_path))

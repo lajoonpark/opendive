@@ -17,7 +17,7 @@ from ..settings import LOCAL, ONLINE, Settings
 from . import client as C
 from .loop import Agent, Outcome
 
-LOCAL_NOTE = "Needs the online agent. Local only is on."
+LOCAL_NOTE = "This needs an online model. Turn on hand-off in Settings."
 
 
 class Handoff:
@@ -66,9 +66,38 @@ class Handoff:
             self.mode = ONLINE if ok else LOCAL
         return self.status()
 
+    def reconfigure(self, values: dict) -> dict:
+        """New settings from the settings window, for this run: provider, model, limits, ask_first, and the mode
+        (online only if it can be used). The next hand-off builds a new client. Returns the status."""
+        self.values.update({k: v for k, v in values.items() if k.startswith("handoff.")})
+        self.client = None
+        self.startup_note = ""
+        return self.set_mode(self.values.get("handoff.mode", LOCAL))
+
+    def provider_name(self) -> str:
+        return {"anthropic": "Claude", "bedrock": "Claude on Amazon Bedrock", "openai": "OpenAI",
+                "chatgpt": "ChatGPT", "openai-bedrock": "OpenAI on Amazon Bedrock"}.get(
+                    self.values.get("handoff.provider", ""), "the online model")
+
     # -- a hand-off
-    def run(self, text: str, session) -> Outcome:
+    def confirm(self, text: str, session) -> bool:
+        """handoff.ask_first: one yes/no before anything of this command is sent (both online routes)."""
+        if not self.values.get("handoff.ask_first") or session.dry_run:
+            return True
+        q = f"  confirm: hand this off to {self.provider_name()}? It will see your screen -- {text!r}"
+        session._note("ask", candidate="handoff", what=f"Hand off to {self.provider_name()}",
+                      reason="it will see your screen", text=text, asked=True)
+        yes = bool(session._ask(q))
+        session.trace.log("confirm", candidate="handoff", reason="ask_first", answer=yes)
+        if not yes:
+            session.out("  [hand-off] not sent (you said no)")
+            self.last = Outcome("declined", "not sent: you said no")
+        return yes
+
+    def run(self, text: str, session, confirmed: bool = False) -> Outcome:
         dry = bool(session.dry_run)
+        if not confirmed and not self.confirm(text, session):
+            return self.last
         session.out(f"  [hand-off] to the online agent ({self.label}; {'Show me' if dry else 'Act'}): {text!r}")
         session.trace.log("handoff", text=text, route=ONLINE)
         try:

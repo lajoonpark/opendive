@@ -28,6 +28,8 @@ _TERM_PROGRAMS = {"Apple_Terminal": "Terminal", "iTerm.app": "iTerm", "vscode": 
 def host_app(env=None) -> str:
     """Best guess at the app that owns this process's permissions, "" when unknown."""
     env = os.environ if env is None else env
+    if env.get("OPENDIVE_APP"):                 # OpenDive.app (packaging/macos): the permissions are its own
+        return "OpenDive"
     b = env.get("__CFBundleIdentifier", "")
     if b in _BUNDLE_NAMES:
         return _BUNDLE_NAMES[b]
@@ -39,6 +41,8 @@ def host_app(env=None) -> str:
 
 def _who(env=None) -> str:
     h = host_app(env)
+    if h == "OpenDive" and (os.environ if env is None else env).get("OPENDIVE_APP"):
+        return "OpenDive"
     if h:
         return (f"{h} (the app that launched this Python process; if Claude Code started it, "
                 f"that is the terminal or desktop app Claude Code runs in)")

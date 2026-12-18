@@ -353,7 +353,7 @@ def test_to_combo_and_labels():
     for bad in ("", "cmd+", "hyper+a", "cmd+nosuchkey"):
         with pytest.raises(ValueError):
             A.to_combo(bad)
-    assert A.labels("key", {"text": "cmd+shift+t"}, "Safari")[0] == "Press Cmd+Shift+T"
+    assert A.labels("key", {"text": "cmd+shift+t"}, "Safari")[0] == "Press ⇧⌘T"
     assert A.labels("left_click", {}, "Notes")[2] == "Would click in Notes"
     assert A.gate("key", {"text": "Return"}, "Notes", None) == (A.OK_, "")
     assert A.gate("mouse_move", {}, "Safari", {"notes"})[0] == A.OK_      # moving the pointer is harmless
@@ -482,7 +482,7 @@ def test_availability_says_what_is_missing(monkeypatch):
     ok, why = C.availability(ONLINE, {"ANTHROPIC_API_KEY": "x"})
     assert not ok and "pip install -e '.[agent]'" in why
     monkeypatch.setattr(C, "_have", lambda m: True)
-    assert C.availability(ONLINE, {}) == (False, "ANTHROPIC_API_KEY is not set")
+    assert C.availability(ONLINE, {}) == (False, "no Anthropic API key (add one in Settings, or set ANTHROPIC_API_KEY)")
     assert C.availability(ONLINE, {"ANTHROPIC_API_KEY": "x"}) == (True, "")
     bed = {**ONLINE, "handoff.provider": "bedrock"}
     ok, why = C.credentials(bed, {}, home="/nonexistent")
@@ -533,9 +533,9 @@ def test_local_mode_sends_nothing(world, tmp_path):  # noqa: F811
 def test_online_without_credentials_says_so_and_behaves_as_local(world, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(C, "_have", lambda m: True)
     ho = HO.Handoff(ONLINE, env={}, client_factory=lambda: NoClient())
-    assert ho.mode == "local" and "ANTHROPIC_API_KEY is not set" in ho.startup_note
+    assert ho.mode == "local" and "no Anthropic API key" in ho.startup_note
     assert ho.status() == {"mode": "local", "available": False, "label": "claude-opus-5-5 · Anthropic API",
-                           "why": "ANTHROPIC_API_KEY is not set"}
+                           "why": "no Anthropic API key (add one in Settings, or set ANTHROPIC_API_KEY)"}
     sess, out = make_session(world, tmp_path, ho)
     sess.run(LineSource(["plan my week"]))
     assert any("nothing was sent" in o for o in out)
@@ -668,12 +668,12 @@ def test_engine_switches_the_mode_and_explains(world, tmp_path):  # noqa: F811
     from fastcu.ui.engine import Engine, Translator
     evs = []
     tr = Translator(evs.append)
-    ho = HO.Handoff(LOCAL, check=lambda: (False, "ANTHROPIC_API_KEY is not set"), client_factory=lambda: NoClient())
+    ho = HO.Handoff(LOCAL, check=lambda: (False, "no Anthropic API key (add one in Settings, or set ANTHROPIC_API_KEY)"), client_factory=lambda: NoClient())
     sess, _ = make_session(world, tmp_path, ho)
     eng = Engine(sess, tr)
     eng.command(E.command("handoff_mode", mode="online"))
     last = [e for e in evs if e["type"] == "handoff_mode"][-1]
-    assert last["mode"] == "local" and last["why"] == "ANTHROPIC_API_KEY is not set"
+    assert last["mode"] == "local" and last["why"].startswith("no Anthropic API key")
     ho.check = lambda: (True, "")
     eng.command(E.command("handoff_mode", mode="online"))
     assert [e for e in evs if e["type"] == "handoff_mode"][-1]["mode"] == "online" and ho.mode == "online"

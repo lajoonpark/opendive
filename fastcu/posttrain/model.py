@@ -347,6 +347,30 @@ class PostTrainModel:
                 raise RuntimeError(f"{e.moment.id}: {z.shape[0]} scores for {len(e.option_ids)} options")
         return out, toks
 
+    def thought_loss(self, pairs: list[tuple[str, str]]) -> torch.Tensor:
+        """Mean per-token NLL of each target thought after its prompt, the model read left to right (its plain
+        causal forward, LoRA included): the 2B learns to write the teacher's one-line reason."""
+        tok = getattr(getattr(self.model, "engine", None), "tokenizer", None) or self.picker.tokenizer
+        rows = []
+        for prompt, target in pairs:
+            p = tok.encode(prompt, add_special_tokens=False)[-1024:]
+            t = tok.encode(" " + target + "\n", add_special_tokens=False)[:48]
+            rows.append((p + t, [-100] * len(p) + t))
+        width = max(len(i) for i, _ in rows)
+        pad = tok.pad_token_id if tok.pad_token_id is not None else 0
+        ids = torch.tensor([i + [pad] * (width - len(i)) for i, _ in rows], device=self.device)
+        lab = torch.tensor([l + [-100] * (width - len(l)) for _, l in rows], device=self.device)
+        mask = (lab != -100) | (torch.arange(width, device=self.device)[None, :] <
+                                torch.tensor([len(i) for i, _ in rows], device=self.device)[:, None])
+        out = self.model(input_ids=ids, attention_mask=mask.long())
+        first = min(l.index(next(x for x in l if x != -100)) for _, l in rows) - 1   # only the written part's logits
+        logits = out.logits[:, first:-1].float()
+        tgt = lab[:, first + 1:]
+        nll = torch.nn.functional.cross_entropy(logits.reshape(-1, logits.shape[-1]), tgt.reshape(-1),
+                                                ignore_index=-100, reduction="none").view(tgt.shape)
+        per = nll.sum(1) / (tgt != -100).sum(1).clamp(min=1)
+        return per.mean()
+
     def save(self, folder: str, info: dict) -> None:
         save_adapter(self.model, folder, self.lora, {"base": self.base_name, **info})
 

@@ -113,7 +113,15 @@ def scalar(v, max_text: int = MAX_TEXT):
         return int(v)
     if isinstance(v, float):
         return float(v)
+    if hasattr(v, "timeIntervalSince1970"):          # an NSDate (a date / time picker's AXValue)
+        from . import walk as _W
+        if _W.GOAL_READ:
+            import datetime as _dt
+            return _dt.datetime.fromtimestamp(float(v.timeIntervalSince1970())).strftime(DATE_FORMAT)
     return None
+
+
+DATE_FORMAT = "%Y-%m-%d %H:%M"
 
 
 def clean(text) -> str:

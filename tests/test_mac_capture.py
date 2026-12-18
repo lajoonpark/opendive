@@ -154,3 +154,20 @@ def test_cli_parses_and_rejects_app_with_tour():
                                               "--keep-disabled", "--max-elements", "40"])
     assert args.delay == 3 and args.app == "Spotify" and args.keep_disabled and args.max_elements == 40
     assert not args.ax_manual and not args.ax_enhanced
+
+
+def test_a_chromium_browser_in_front_is_asked_once_for_its_pages_tree():
+    """Gmail in Aside showed no Compose button: Chromium shows only its toolbar until asked (owner's Mac, 12-17)."""
+    from fastcu.mac import capture as CAP
+    calls, waits = [], []
+
+    class R:
+        def set_app_flag(self, pid, name, value):
+            calls.append((pid, name, value))
+            return 0
+
+    CAP._web_flagged.discard(4242)
+    assert CAP._web_on(R(), {"pid": 4242, "name": "Aside", "bundle_id": "x.aside"}, waits.append) is True
+    assert CAP._web_on(R(), {"pid": 4242, "name": "Aside", "bundle_id": "x.aside"}, waits.append) is False   # once
+    assert CAP._web_on(R(), {"pid": 77, "name": "Notes", "bundle_id": "com.apple.Notes"}, waits.append) is False
+    assert calls == [(4242, "AXManualAccessibility", True)] and waits == [CAP.WEB_FIRST_WAIT_S]

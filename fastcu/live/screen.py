@@ -66,6 +66,7 @@ class Capturer:
         self.reader.keep_handles = True
         self.opts = options or CAP.Options(tabs=tabs)
         self.opts.tabs = tabs
+        self.opts.web_ax = True                    # a browser's page, not only its toolbar (capture._web_on)
         self._apps = None
         self.rescan_apps = rescan_apps
         self.app_scanner = app_scanner

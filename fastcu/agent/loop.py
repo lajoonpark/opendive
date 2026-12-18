@@ -109,7 +109,8 @@ KEY_NAMES = {"return": "return", "enter": "return", "kp_enter": "return", "tab":
              "\\": "backslash", ",": "comma", "/": "slash", ".": "period", "`": "grave"}
 MOD_NAMES = {"cmd": "cmd", "command": "cmd", "super": "cmd", "meta": "cmd", "win": "cmd", "ctrl": "ctrl",
              "control": "ctrl", "alt": "opt", "opt": "opt", "option": "opt", "shift": "shift"}
-PRETTY_MOD = {"cmd": "Cmd", "ctrl": "Ctrl", "opt": "Opt", "shift": "Shift"}
+PRETTY_MOD = {"cmd": "⌘", "ctrl": "⌃", "opt": "⌥", "shift": "⇧"}
+MOD_ORDER = ["ctrl", "opt", "shift", "cmd"]
 
 OK_, CONFIRM, BLOCK = "ok", "confirm", "block"
 
@@ -149,9 +150,11 @@ def modifier_flags(text: str | None) -> int:
 
 
 def pretty_combo(combo: str) -> str:
+    """"cmd-shift-n" -> "⇧⌘N": the Mac's symbols in the Mac's order (Control, Option, Shift, Command)."""
     parts = combo.split("-")
-    return "+".join([PRETTY_MOD.get(p, p) for p in parts[:-1]] + [parts[-1].replace("_", " ").title()
-                                                                  if len(parts[-1]) > 1 else parts[-1].upper()])
+    mods = sorted(parts[:-1], key=lambda p: MOD_ORDER.index(p) if p in MOD_ORDER else len(MOD_ORDER))
+    key = parts[-1].replace("_", " ").title() if len(parts[-1]) > 1 else parts[-1].upper()
+    return "".join(PRETTY_MOD.get(p, p) for p in mods) + key
 
 
 def gate(member: str, inp: dict, app: str, allow: set | None) -> tuple[str, str]:

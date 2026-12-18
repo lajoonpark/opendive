@@ -55,6 +55,7 @@ class Options:
     ax_manual: bool = False        # set AXManualAccessibility on the front app (Electron)
     ax_enhanced: bool = False      # set AXEnhancedUserInterface on the front app (Chrome)
     ax_wait: float = 1.0           # seconds to let the app build its tree after a switch
+    web_ax: bool = False           # a Chromium browser in front: ask it once for its pages' tree (kept on)
 
 
 class CaptureError(RuntimeError):
@@ -113,6 +114,8 @@ def capture_once(reader, opts: Options | None = None, *, taken_ids=(), app_scann
     running = reader.running_apps()
     timings["running_apps"] = _ms(clock() - t)
 
+    if opts.web_ax:
+        _web_on(reader, front, sleep)
     switches = _apply_switches(reader, pid, opts, sleep)
     try:
         t = clock()
@@ -188,6 +191,33 @@ def _ax_calls(reader):
         return int(reader.ax.calls)
     except Exception:
         return None
+
+
+# Chromium browsers (Chrome, Arc, Aside, Brave, Edge...) show only their own toolbar to accessibility until a client
+# asks for the web contents. Once asked, the process keeps it on; OpenDive asks once per browser process.
+WEB_BROWSERS = {"Google Chrome", "Arc", "Aside", "Brave Browser", "Microsoft Edge", "Chromium", "Vivaldi", "Opera",
+                "Dia", "Comet"}
+WEB_BUNDLES = {"com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "org.chromium.Chromium",
+               "company.thebrowser.Browser", "company.thebrowser.dia", "com.vivaldi.Vivaldi", "com.operasoftware.Opera"}
+WEB_FIRST_WAIT_S = 0.35                   # the first time: let the browser build the page's tree
+_web_flagged: set = set()
+
+
+def _web_on(reader, front: dict, sleep) -> bool:
+    """A Chromium browser in front, not asked yet: AXManualAccessibility on it (AXEnhancedUserInterface when that is
+    refused). Without it a page like Gmail shows no Compose button at all (owner's Mac, 12-17, Aside)."""
+    pid = front.get("pid")
+    if pid in _web_flagged or not (front.get("bundle_id") in WEB_BUNDLES or front.get("name") in WEB_BROWSERS):
+        return False
+    _web_flagged.add(pid)
+    for name in ("AXManualAccessibility", "AXEnhancedUserInterface"):
+        try:
+            if reader.set_app_flag(pid, name, True) == 0:
+                sleep(WEB_FIRST_WAIT_S)
+                return True
+        except Exception:
+            pass
+    return False
 
 
 def _apply_switches(reader, pid, opts: Options, sleep) -> list[dict]:

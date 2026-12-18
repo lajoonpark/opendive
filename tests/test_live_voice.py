@@ -362,7 +362,7 @@ def test_real_earlybird_on_a_recording():
 # ---------------------------------------------------------------- known names (fastcu.live.namebias)
 
 class PieceTok:
-    """A tokenizer of two-letter pieces: "suhaas" -> su ha as; words in ONE are one token."""
+    """A tokenizer of two-letter pieces: "tuhaas" -> tu ha as; words in ONE are one token."""
     ONE = {"notes", "home", "sam"}
 
     def __init__(self):
@@ -381,7 +381,7 @@ def test_name_bias_adds_to_the_tokens_that_go_on_a_known_name_and_never_starts_o
     import torch
     from fastcu.live import namebias as NB
     tok = PieceTok()
-    b = NB.NameBias(tok, ["suhaas", "Notes", "sam", "Sam Test", ""], bonus=4.0, first=0.0)
+    b = NB.NameBias(tok, ["tuhaas", "Notes", "sam", "Sam Test", ""], bonus=4.0, first=0.0)
     su, ha, as_ = (tok.ids[k] for k in ("_su", "ha", "as"))
     assert b and "notes" not in [n.lower() for n in b.names] and "sam" not in b.names      # one token: left alone
     assert b.adds([]) == {} and b.adds([1, 2]) == {}                                       # no name is started
@@ -392,7 +392,7 @@ def test_name_bias_adds_to_the_tokens_that_go_on_a_known_name_and_never_starts_o
     row[ha] = -6.0
     assert b.pick(row, [su]) == 5                                  # too far behind: nothing is forced
     assert not NB.NameBias(tok, ["notes", "home"])                 # nothing to lean to: off
-    two = NB.NameBias(tok, ["suhaas"], bonus=4.0, first=2.0)       # a start bonus is possible, not the default
+    two = NB.NameBias(tok, ["tuhaas"], bonus=4.0, first=2.0)       # a start bonus is possible, not the default
     assert two.adds([])[tok.ids["_su"]] == 2.0
 
 
@@ -410,7 +410,7 @@ def test_real_earlybird_reads_the_same_with_names_it_did_not_hear():
             rec.feed(x[i:i + V.STEP])
         return [w for w, _ in rec.finish()]
     plain = hear()
-    assert rec.set_names(["Suhaas", "BlueBubbles", "Automator", "TablePlus"]) > 0
+    assert rec.set_names(["Tuhaas", "BlueBubbles", "Automator", "TablePlus"]) > 0
     assert hear() == plain
     assert rec.set_names([]) == 0 and rec.bias is None
 
@@ -460,8 +460,8 @@ def test_recordings_are_kept_per_utterance_on_this_computer_only(tmp_path):
 def test_a_headset_microphone_is_passed_over_for_the_computers_own():
     """Owner's Mac, 2026-12-15: the AirPods' microphone gave half a second of exact silence each time it was
     opened (the first word of 8 of 12 commands was lost) and call-quality sound."""
-    devs = [{"name": "Sahil’s AirPods Pro", "max_input_channels": 1},
-            {"name": "Sahil’s AirPods Pro", "max_input_channels": 0},
+    devs = [{"name": "Sam’s AirPods Pro", "max_input_channels": 1},
+            {"name": "Sam’s AirPods Pro", "max_input_channels": 0},
             {"name": "MacBook Pro Microphone", "max_input_channels": 1},
             {"name": "MacBook Pro Speakers", "max_input_channels": 0}]
     i, why = V.pick_input(devs, 0)

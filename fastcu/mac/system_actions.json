@@ -147,9 +147,9 @@
   },
   {
    "slug": "show_desktop",
-   "text": "Show desktop",
-   "detail": "move windows aside",
-   "tier": "look"
+   "text": "Show desktop, clear the desktop",
+   "detail": "hide every app's windows",
+   "tier": "change"
   },
   {
    "slug": "launchpad",
@@ -252,6 +252,54 @@
    "text": "Shut down the computer",
    "detail": "closes every app, unsaved work can be lost",
    "tier": "final"
+  },
+  {
+   "slug": "scroll_down",
+   "text": "Scroll down",
+   "detail": "the front window",
+   "tier": "look"
+  },
+  {
+   "slug": "scroll_up",
+   "text": "Scroll up",
+   "detail": "the front window",
+   "tier": "look"
+  },
+  {
+   "slug": "scroll_to_top",
+   "text": "Scroll to the top",
+   "detail": "the front window",
+   "tier": "look"
+  },
+  {
+   "slug": "scroll_to_bottom",
+   "text": "Scroll to the bottom",
+   "detail": "the front window",
+   "tier": "look"
+  },
+  {
+   "slug": "minimize_window",
+   "text": "Minimize the window",
+   "detail": "the front app's, or the app named",
+   "tier": "change"
+  },
+  {
+   "slug": "hide_app",
+   "text": "Hide the app",
+   "detail": "the front app, or the app named",
+   "tier": "change"
+  },
+  {
+   "slug": "hide_others",
+   "text": "Hide other apps",
+   "detail": "all but the front app",
+   "tier": "change"
+  },
+  {
+   "slug": "full_screen",
+   "text": "Enter or exit full screen",
+   "detail": "the front window, or the app named",
+   "tier": "change"
   }
  ]
 }

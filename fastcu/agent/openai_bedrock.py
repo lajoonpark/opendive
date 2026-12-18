@@ -239,11 +239,14 @@ class ConverseClient:
                                 config=Config(read_timeout=READ_TIMEOUT, retries={"max_attempts": 2,
                                                                                   "mode": "standard"})), effort)
 
-    def create(self, *, model: str, max_tokens: int, system: str, messages: list, **_ignored) -> dict:
+    def create(self, *, model: str, max_tokens: int, system: str, messages: list, plain: bool = False,
+               **_ignored) -> dict:
+        """plain: a one-answer request (goal mode's step picker): no agent tools, no agent instructions."""
         msgs = to_converse(messages)
-        r = self.runtime.converse(
-            modelId=model, system=[{"text": system + SYSTEM_EXTRA}], messages=msgs,
-            toolConfig={"tools": FUNCTIONS, "toolChoice": {"auto": {}}},
-            inferenceConfig={"maxTokens": int(max_tokens)},
-            additionalModelRequestFields={"reasoning": {"effort": self.effort}})
+        kw = dict(modelId=model, system=[{"text": system if plain else system + SYSTEM_EXTRA}], messages=msgs,
+                  inferenceConfig={"maxTokens": int(max_tokens)},
+                  additionalModelRequestFields={"reasoning": {"effort": self.effort}})
+        if not plain:
+            kw["toolConfig"] = {"tools": FUNCTIONS, "toolChoice": {"auto": {}}}
+        r = self.runtime.converse(**kw)
         return from_converse(r, last_image_size(msgs))

@@ -609,7 +609,23 @@ class FakeView:
 
 class FakePanel:
     def __init__(self, shell):
-        self.shell, self.key, self.calls = shell, False, []
+        self.shell, self.key, self.calls, self.alpha = shell, False, [], 1.0
+
+    def setAlphaValue_(self, a):
+        self.alpha = a
+
+    def animator(self):
+        return self
+
+    def frame(self):
+        from types import SimpleNamespace as NS               # already the page's height: no resize
+        return NS(origin=NS(x=0, y=28), size=NS(width=484, height=M.panel_height(40.0)))
+
+    def setFrame_display_(self, f, d):
+        pass
+
+    def invalidateShadow(self):
+        pass
 
     def isKeyWindow(self):
         return self.key
@@ -799,6 +815,25 @@ def test_the_panel_is_on_screen_only_while_there_is_something_to_show():
     assert not sh.panel.key and sh.panel.calls[-1] == "orderOut" and not sh.visible
 
 
+def test_the_panel_fades_with_the_capsule_and_leaves_no_shadow_behind():
+    sh, eng, out = _shell()
+    sh.opaque = True                                                  # the path without the material mask
+    eng.tr.state, eng.tr.listening = "listening", True
+    lay = {"v": 1, "cmd": "layout", "width": 340.0, "height": 40.0, "surfaces": []}
+    sh.on_command(dict(lay, visible=True))
+    assert sh.visible and sh.panel.alpha == 1.0                       # in with the capsule
+    sh.on_command(dict(lay, visible=True, fading=True))
+    assert sh.visible and sh.panel.alpha == 0.0                       # the material and shadow fade with the page
+    sh.on_command(dict(lay, visible=True, fading=False))
+    assert sh.panel.alpha == 1.0                                      # back before it was gone
+    sh.on_command(dict(lay, visible=True, fading=True))
+    eng.tr.state, eng.tr.listening = "idle", False
+    sh.on_command(dict(lay, visible=False))
+    assert not sh.visible and sh.panel.calls[-1] == "orderOut"
+    sh.on_command(dict(lay, visible=True))
+    assert sh.visible and sh.panel.alpha == 1.0 and sh.panel.calls[-1] == "orderFront"
+
+
 def test_type_input_from_the_shortcut_or_the_menu():
     sh, eng, out = _shell()
     sh.type_input()                                                   # the menu's Type a Command / the type hot key
@@ -848,6 +883,12 @@ def test_menu_online_handoff_item_follows_the_mode_and_drain_refreshes_it():
     eng.tr.handoff_status = {"mode": "online", "available": True, "label": "m", "why": ""}
     M.Shell.update_menu(sh)
     assert sh.m_handoff.state == 1
+    sh3 = M.Shell(eng, out)                             # the real menu has no Act / Show me / hand-off items
+    sh3.m_listen = Item()
+    M.Shell.update_menu(sh3)
+    assert sh3.m_listen.title == "Stop Listening"
+    src = open(M.__file__).read()
+    assert '"Show me (dry run)"' not in src and '"Online hand-off"' not in src and '("Act", "setAct:"' not in src
     sh2, eng2, out2 = _shell()
     calls = []
     sh2.update_menu = lambda: calls.append(1)
@@ -1135,3 +1176,44 @@ def test_the_window_shadow_is_drawn_again_after_the_text_field_opens_or_closes()
     src = inspect.getsource(M.Shell)
     assert "self.shadow_due = time.monotonic() + SHADOW_AFTER_S" in src
     assert "_guard(self.panel.invalidateShadow)" in src and M.SHADOW_AFTER_S <= 0.25
+
+
+def test_the_menu_bar_status_dot_and_the_dock_icon():
+    """Owner, 12-18: no dot when not listening, a faint blue dot while listening, solid while acting; a Dock
+    icon for the app (not the developer copy)."""
+    assert M.status_dot("idle", False) is None and M.status_dot("stopped", False) is None
+    assert M.status_dot("idle", True) == "faint" and M.status_dot("listening", True) == "faint"
+    for st in ("thinking", "acting", "typing", "confirming", "handed_off"):
+        assert M.status_dot(st, True) == "solid" and M.status_dot(st, False) == "solid"
+    assert M.dock_icon({"OPENDIVE_APP": "1"}) and not M.dock_icon({})
+    assert not M.dock_icon({"OPENDIVE_APP": "1", "FASTCU_DOCK": "0"}) and M.dock_icon({"FASTCU_DOCK": "1"})
+
+
+def test_giving_the_keyboard_back_after_a_confirm_holds_screen_updates():
+    """Owner 12-18 ("screen glitches a little when i confirm handoff"): the panel must be ordered out and in
+    (a non-activating panel stays key while another app is active); screen updates are held around it."""
+    sh, eng, out = _shell()
+    sh.visible, sh.panel.key = True, True
+    seq = []
+    sh.give_back_activation = lambda: seq.append("activate") or True
+    sh.AppKit.NSDisableScreenUpdates = staticmethod(lambda: seq.append("hold"))
+    sh.AppKit.NSEnableScreenUpdates = staticmethod(lambda: seq.append("release"))
+    try:
+        sh.relinquish_key()
+    finally:
+        del sh.AppKit.NSDisableScreenUpdates, sh.AppKit.NSEnableScreenUpdates
+    assert seq == ["activate", "hold", "release"] and sh.panel.calls == ["orderOut", "orderFront"]
+    sh.panel.calls.clear()
+    sh.reorder_unkey()                               # no longer key: nothing to do
+    assert sh.panel.calls == []
+
+
+def test_a_flag_set_on_the_gated_hands_reaches_the_hands_that_act():
+    """Owner's Mac 12-18: goal mode set hands.goal_steps on the app's GatedHands wrapper, so Hands._route never
+    saw it and every goal-only typing fallback was off in the app (the practice Mac has no wrapper)."""
+    inner = H.Hands(FakeOps())
+    gh = GatedHands(inner, StopGate())
+    gh.goal_steps = True
+    assert inner.goal_steps is True and gh.goal_steps is True
+    gh.goal_steps = False
+    assert inner.goal_steps is False

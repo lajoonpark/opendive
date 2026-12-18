@@ -289,6 +289,7 @@ class World:
         Quartz.kCGEventMouseMoved = 5
         Quartz.CGEventCreateMouseEvent = lambda src, kind, pos, button: {"mouse": kind, "pos": tuple(pos)}
         Quartz.CGEventCreateKeyboardEvent = lambda src, code, down: {"key": code, "down": down}
+        Quartz.CGEventCreateScrollWheelEvent = lambda src, unit, count, dy, dx=0: {"scroll": (dy, dx)}
         Quartz.CGEventSetFlags = lambda ev, flags: ev.update(flags=flags)
         Quartz.CGEventPost = lambda tap, ev: w.events.append(ev)
         Quartz.CGEventKeyboardSetUnicodeString = lambda ev, n, text: ev.update(text=text, n=n)

@@ -392,3 +392,232 @@ def test_cli_whole_run_with_the_whenbig_policy(world, tmp_path, monkeypatch, cap
     assert s["earliness"]["actions"] == 2 and s["earliness"]["own_share"] == 1.0
 
 
+
+
+def test_a_pause_after_type_in_holds_the_command_for_the_words(world, tmp_path):
+    """Owner, 12-17: "type in" ... "how's it going" was two commands (the first typed "in")."""
+    import queue
+    from fastcu.live import session as SE
+    started = []
+    sess, out = make_wb(world, tmp_path, launch=started.append)
+    sess.events = queue.Queue()
+    for w in ["type", "in"]:
+        sess.dispatch(WordEvent(WORD, w))
+    sess.dispatch(WordEvent(END))
+    assert any("[waiting]" in o for o in out) and not sess.ending and sess.policy.pending == "type in"
+    timer = sess.events.get(timeout=SE.HOLD_S + 2)       # the hold timer's event (no words came yet in the test)
+    assert isinstance(timer, SE._HoldOver)
+    for w in ["how", "is", "it", "going"]:
+        sess.dispatch(WordEvent(WORD, w))
+    assert sess.policy.pending == "type in how is it going"
+    sess.dispatch(timer)                                 # words came: the timer ends nothing
+    assert sess.policy.pending == "type in how is it going" and sess.heard[:2] == ["type", "in"]
+    sess.dispatch(WordEvent(END))                        # the second pause ends it as usual (held once only)
+    assert not any("[waiting]" in o for o in out[out.index(next(o for o in out if "[waiting]" in o)) + 1:])
+
+
+def test_the_hold_ends_the_command_when_nothing_more_is_said(world, tmp_path):
+    import queue
+    from fastcu.live import session as SE
+    sess, out = make_wb(world, tmp_path, launch=lambda m: None)
+    sess.events = queue.Queue()
+    for w in ["search", "for"]:
+        sess.dispatch(WordEvent(WORD, w))
+    sess.dispatch(WordEvent(END))
+    assert sess.hold_used
+    sess.dispatch(SE._HoldOver(sess.hold_token))
+    ends = [e for e in TR.read(sess.trace.path) if e["event"] == "end"]
+    assert sess.ending or ends                           # it ended (or waits for the 2B's last answer)
+
+
+def test_other_commands_are_not_held_and_noise_is_not_a_command(world, tmp_path):
+    from fastcu.live import session as SE
+    assert SE.slot_opener("type in") and SE.slot_opener("and search for") and not SE.slot_opener("type hello")
+    assert not SE.slot_opener("open spotify")
+    assert SE.noise("m") and SE.noise("mm") and SE.noise("um okay") and not SE.noise("open notes")
+    sess, out = make_wb(world, tmp_path)
+    say(sess, "m")
+    assert world.opened == [] and any("is not a command" in o for o in out)
+
+
+def test_the_rest_of_a_split_sentence_picks_no_menu_item_on_its_own(world, tmp_path):
+    """Owner, 12-18: pauses split the sentence; every piece did nothing, then "and put it in a note" picked
+    Terminal's Shell > Export Text As...."""
+    import os
+    import time as _t
+    from types import SimpleNamespace as NS
+    from fastcu.live import session as SE
+    sess, out = make_wb(world, tmp_path)
+    say(sess, "m")                                       # a command that did nothing
+    assert sess.prev_nothing_t is not None
+    sess.words = ["and", "put", "it", "in", "a", "note"]
+    assert sess.split_rest()
+    ran = []
+    sess.hands = NS(plan=lambda *a, **k: ran.append("plan"), execute=lambda *a, **k: ran.append("execute"))
+    sess.screen = NS(candidate=lambda cid: NS(kind="menu", id=cid))
+    sess._act(NS(answer="menu:shell.export", pending="and put it in a note"))
+    assert ran == [] and any("rest of a sentence" in o for o in out)
+    sess.words = ["put", "it", "in", "a", "note"]        # no connective: an ordinary command
+    assert not sess.split_rest()
+    sess.words = ["and", "open", "notes"]
+    sess.prev_nothing_t = _t.monotonic() - SE.FOLLOW_S - 1   # long after: a new command
+    assert not sess.split_rest()
+    sess.prev_nothing_t = None                           # the one before acted: "and play drake" may act
+    assert not sess.split_rest()
+
+
+@pytest.mark.parametrize("answer,yes", [("do it", True), ("go ahead", True), ("yeah", True), ("sure", True),
+                                        ("okay", True), ("confirm", True), ("do not", False), ("nope", False)])
+def test_a_spoken_confirmation_takes_the_usual_yes_words(world, tmp_path, answer, yes):
+    """Owner, 12-18: "Can I verbally confirm?" (and "confirm" was heard as "conferent")."""
+    import queue
+    events = queue.Queue()
+    big = SlowBig(WB_BIG)
+    sess, out = make_wb(world, tmp_path, launch=BigWorker(big, events), big=big)
+    sess.events = events
+    world.performed.clear()
+    sess.run(LineSource(["empty the trash", answer]))
+    assert (world.performed == [("Empty Trash…", "AXPress")]) is yes
+    assert sess.policy.context is None or not sess.policy.pending.startswith("it")
+
+
+def test_a_step_that_finds_nothing_hands_the_whole_command_off(world, tmp_path):
+    """Owner's Mac 12-18: "X and Y" split at the connective; a step found nothing on the screen and the
+    command just ended. Now the whole sentence goes to the agent, with the steps already done as history."""
+    small = {"open spotify": {"app:Spotify": 3.0, NOT_YET: 4.0}, "and open the latest episode": {NONE: 6.0}}
+    big = {"open spotify": {"app:Spotify": 0.9}, "and open the latest episode": {NONE: 0.9}}
+    sess, out = make(world, tmp_path, small, big, dry_run=False)
+    say(sess, "open spotify and open the latest episode")
+    text = "\n".join(out)
+    assert world.opened == ["Spotify"]
+    assert "the whole command goes to the agent" in text
+    assert "'open spotify and open the latest episode'" in text
+    ev = [e for e in TR.read(sess.trace.path) if e["event"] == "handoff_missed"]
+    assert ev and ev[0]["acted"] and ev[0]["missed"] == ["and open the latest episode"]
+    # one step that finds nothing stays a plain miss (stray speech never reaches the agent this way)
+    sess2, out2 = make(world, tmp_path, {"frobnicate the": {NONE: 6.0}}, {"frobnicate the": {NONE: 0.9}})
+    say(sess2, "frobnicate the")
+    assert any("[none]" in o for o in out2) and not any("[hand-off]" in o for o in out2)
+
+
+def test_a_leftover_piece_after_an_action_is_not_handed_off(world, tmp_path):
+    """Owner's Mac 12-18: "... then lower the volume a bit": the volume acted on its own and "a bit" found
+    nothing. That piece does not start with a connective: no hand-off."""
+    small = {"open spotify": {"app:Spotify": 3.0, NOT_YET: 4.0}, "and a bit": {NONE: 6.0}}
+    sess, out = make(world, tmp_path, small, {"open spotify": {"app:Spotify": 0.9}}, dry_run=False)
+    sess.policy.small.table["a bit"] = {NONE: 6.0}
+    sess._missed_to_handoff()                      # nothing yet: no-op
+    sess.steps, sess.missed, sess.heard = ["app:Spotify", NONE], ["a bit"], ["open", "spotify", "a", "bit"]
+    sess._missed_to_handoff()
+    assert sess.handoff is None
+    sess.missed = ["and a bit"]
+    sess._missed_to_handoff()
+    assert sess.handoff == ["open", "spotify", "a", "bit"]
+
+
+def test_a_lone_verb_or_a_dangling_word_holds_the_command():
+    """Owner, 12-18: "draft an email to sam" became "Nothing does draft" + "Nothing does an email to sam".
+    Incomplete commands are held at a pause; complete ones never are (earliness)."""
+    from fastcu.live import session as SE
+    for held in ("draft", "draft an email", "draft an email to", "write an email to", "email", "open the",
+                 "send a text", "search youtube for"):
+        assert SE.slot_opener(held), held
+    for done in ("draft an email to sam", "turn wifi on", "zoom in", "undo that", "turn the volume up",
+                 "open spotify", "play some jazz", "text sam I'm on my way", "new folder"):
+        assert not SE.slot_opener(done), done
+
+
+def test_a_command_may_be_held_at_more_than_one_pause(world, tmp_path):
+    import queue
+    sess, out = make_wb(world, tmp_path, launch=lambda m: None)
+    sess.events = queue.Queue()
+    sess.dispatch(WordEvent(WORD, "draft"))
+    sess.dispatch(WordEvent(END))
+    assert sess.holds == 1 and sess.policy.pending == "draft"
+    for w in ["an", "email", "to"]:
+        sess.dispatch(WordEvent(WORD, w))
+    sess.dispatch(WordEvent(END))
+    assert sess.holds == 2 and sess.policy.pending == "draft an email to"
+    assert not any("Nothing does" in o or "[none]" in o for o in out)
+
+
+def test_a_cut_at_a_connective_that_does_nothing_is_undone(world, tmp_path):
+    """Owner's Mac 12-18: Earlybird's live "and" for "an" cut "draft" | "and email to sam" (the 2B said not-yet
+    at 0.99); both pieces did nothing. A first piece that does nothing at a connective rejoins the rest."""
+    whole = "draft and email to sam"
+    small = {"draft": {NONE: 8.0}, whole: {NF: 9.0}}
+    big = {"draft": {NONE: 0.9}, whole: {NF: 0.9}}
+    sess, out = make(world, tmp_path, small, big)
+    say(sess, whole)
+    text = "\n".join(out)
+    assert "[rejoined]" in text and f"-> {NF}" in text and "[none]" not in text
+    ev = TR.read(sess.trace.path)
+    held = [e for e in ev if e["event"] == "decision" and e.get("held")]
+    assert held and held[0]["answer"] == NONE                  # the interface shows nothing for it
+    # the cut stays when the first piece acts
+    sess2, out2 = make(world, tmp_path, {"open spotify": {"app:Spotify": 3.0, NOT_YET: 4.0}, "and new folder": {NF: 9.0}},
+                       {"open spotify": {"app:Spotify": 0.9}, "and new folder": {NF: 0.9}}, dry_run=False)
+    say(sess2, "open spotify and new folder")
+    assert world.opened == ["Spotify"] and not any("[rejoined]" in o for o in out2)
+
+
+def test_a_rejoined_x_and_y_that_finds_nothing_is_handed_off(world, tmp_path):
+    whole = "search youtube for the podcast and open the latest episode"
+    small = {"search youtube for the podcast": {NONE: 8.0}, whole: {NONE: 8.0}}
+    sess, out = make(world, tmp_path, small, {"search youtube for the podcast": {NONE: 0.9}, whole: {NONE: 0.9}})
+    say(sess, whole)
+    text = "\n".join(out)
+    assert "[rejoined]" in text and "the whole command goes to the agent" in text and f"'{whole}'" in text
+
+
+def test_a_pause_that_would_do_nothing_keeps_listening(world, tmp_path):
+    """Only an end of speech whose answer is "nothing does it" waits (NONE_HOLD_S); words in that time join
+    the command and it is decided again with all of them; nothing that acts waits."""
+    import queue
+    from fastcu.live import session as SE
+    started = []
+    small = Model({**WB_SMALL, "frob widget": {NONE: 9.0}, "frob widget open spotify": {SPOT: 9.0}})
+    big = Model({**WB_BIG, "frob widget": {NONE: 0.9}, "frob widget open spotify": {SPOT: 0.9}})
+    reader = ax.MacReader()
+    out = []
+    pol = WhenbigPolicy(small, big, load_settings("balanced", "95", fast_path=False, pair="v2"), launch=started.append)
+    sess = Session(pol, Capturer(reader, app_scanner=lambda: world.installed), H.Hands(MacOps(reader)),
+                   trace=TR.Trace(str(tmp_path / "traces")), out=out.append, dry_run=False, settle_s=0)
+    sess.events = queue.Queue()
+    for w in ["frob", "widget"]:
+        sess.dispatch(WordEvent(WORD, w))
+    for m in list(started):
+        sess.dispatch(BigAnswer(m, big.score(m.context, m.pending), 100.0))
+    sess.dispatch(WordEvent(END))
+    for m in started[len(started) - 1:]:
+        if sess.policy.waiting():
+            sess.dispatch(BigAnswer(m, big.score(m.context, m.pending), 100.0))
+    assert sess.none_held is not None and not any("[none]" in o for o in out), out
+    n = len(started)
+    for w in ["open", "spotify"]:
+        sess.dispatch(WordEvent(WORD, w))
+    for m in started[n:]:
+        if sess.policy.waiting() or not sess.policy.committed:
+            sess.dispatch(BigAnswer(m, big.score(m.context, m.pending), 100.0))
+    assert world.opened == ["Spotify"] and not any("[none]" in o for o in out)
+    # nothing more: the hold ends with the usual line
+    sess2_out = []
+    sess.out = sess2_out.append
+    sess._reset()
+    assert sess.none_held is None
+
+
+def test_session_traces_older_than_a_week_are_deleted(tmp_path):
+    """Owner 12-18: the command history on disk is capped (trace.KEEP_DAYS); other files are left alone."""
+    import os
+    import time as _t
+    from fastcu.live import trace as TRm
+    old, new, other = (tmp_path / "session-20261201-000000.jsonl", tmp_path / "session-20261217-000000.jsonl",
+                       tmp_path / "notes.txt")
+    for f in (old, new, other):
+        f.write_text("{}\n")
+    week = 7 * 86400
+    os.utime(old, (_t.time() - week - 60,) * 2)
+    os.utime(other, (_t.time() - week - 60,) * 2)
+    TRm.Trace(str(tmp_path))
+    assert not old.exists() and new.exists() and other.exists()

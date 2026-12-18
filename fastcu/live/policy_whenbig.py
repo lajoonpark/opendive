@@ -391,6 +391,10 @@ class WhenbigPolicy(Policy):
         if self.closing is not None:
             self.after.append(word)
             return []
+        if self.connectives and SK.active() is not None and SK.in_text_body(self.words):
+            # "text sam that I'm late and I'll call later": the words of a text are free, "and" / "then" in them
+            # end nothing (the text is typed, never sent, so a command said after it shows up in the text)
+            self.connectives = ()
         out = super().hear(word)
         self._take_carry_while_closing()
         if self.typing is not None and self.settings.text_connective in PROBES and not self._ended():

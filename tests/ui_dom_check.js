@@ -11,7 +11,7 @@ const { chromium } = require('playwright');
 const hud = path.resolve(process.argv[2]);
 const url = (f, q) => 'file://' + path.join(hud, f) + (q || '');
 
-const LOCAL = 'Needs the online agent. Local only is on.';
+const LOCAL = 'This needs an online model. Turn on hand-off in Settings.';
 const TYPED = 'i will be there at five and bring the snacks';
 // [scenario, seconds, what must be true there]: s = the HUD and the ring, d = the simulated desktop
 const checks = [
@@ -55,9 +55,9 @@ const checks = [
   ['failure', 6.5, (s, d) => s.line === 'caption' && s.words === 'go to' && s.msg === ''],
   ['failure', 9.0, (s, d) => s.line === 'message' && s.tone === 'warn' && s.msg === 'Couldn’t go to taxes folder' && d.folder === 'Downloads'],
   ['failure', 10.0, (s, d) => s.tone === 'warn' && s.msg === 'No folder named \'taxes folder\' in the home folder'],
-  // a wrong start: what was typed is taken back, and the command needs the online agent
+  // a wrong start: what was typed is taken back (no line about it), and the command needs the online agent
   ['wrong-start', 3.0, (s, d) => s.state === 'typing' && d.textedit === 'out a reply' && s.msg === ''],
-  ['wrong-start', 4.8, (s, d) => s.line === 'message' && s.msg === 'Took back the typed text' && d.textedit === ''],
+  ['wrong-start', 4.8, (s, d) => s.msg !== 'Took back the typed text' && d.textedit === ''],   // taken back quietly
   ['wrong-start', 6.3, (s, d) => s.line === 'message' && s.msg === LOCAL && s.tag === ''],
   // Show me: the tag, the ring lingers with its label, nothing happens on the desktop, nothing asks
   ['show-me', 0.9, (s, d) => s.visible && s.tag === 'Show me' && s.line === 'placeholder'],
@@ -74,8 +74,8 @@ const checks = [
   ['handoff-act', 6.7, (s, d) => s.msg === 'Click in Finder' && s.ring === 1 && s.ringLabel === '' && String(s.ringBox) === '895,77,32,32'],
   ['handoff-act', 7.5, (s, d) => s.rings === 0 && s.tag === 'Online'],
   ['handoff-act', 9.2, (s, d) => s.msg === 'Press Return' && d.search === 'Screenshot' && d.rows === 3],
-  ['handoff-act', 12.0, (s, d) => s.msg === 'Press Cmd+A' && s.state === 'acting' && d.sel === 3 && s.tag === 'Online'],
-  ['handoff-act', 14.5, (s, d) => s.card && s.armed && s.what === 'Press Cmd+Delete' && s.why.includes('Trash') && s.state === 'confirming' && d.rows === 3],
+  ['handoff-act', 12.0, (s, d) => s.msg === 'Press ⌘A' && s.state === 'acting' && d.sel === 3 && s.tag === 'Online'],
+  ['handoff-act', 14.5, (s, d) => s.card && s.armed && s.what === 'Press ⌘Delete' && s.why.includes('Trash') && s.state === 'confirming' && d.rows === 3],
   ['handoff-act', 16.0, (s, d) => !s.card && d.rows === 0],
   ['handoff-act', 18.2, (s, d) => s.msg === 'Done' && !s.step && s.tag === 'Online' && s.title.includes('Moved the screenshots') && s.tone === ''],
   ['handoff-act', 19.6, (s, d) => s.msg === 'Moved the screenshots in Downloads to the Trash.' && s.tag === 'Online'],
@@ -292,7 +292,7 @@ async function state(p) {
     E('result', { action: null, status: 'failed', label: 'Couldn’t go to taxes folder', why: 'no such folder', reason: 'no folder named taxes', ms: 3 }); });
   s = await state(p);
   need(s.line === 'message' && s.tone === 'warn' && s.msg === 'Couldn’t go to taxes folder' && s.sub === 'no such folder', 'index.html: failure line', s);
-  await p.evaluate(() => E('handoff', { text: 'plan my week', connected: false, route: 'local', note: 'Needs the online agent. Local only is on.' }));
+  await p.evaluate(() => E('handoff', { text: 'plan my week', connected: false, route: 'local', note: 'This needs an online model. Turn on hand-off in Settings.' }));
   await p.waitForTimeout(1700);                       // the first line keeps its minimum time, then the next one
   s = await state(p);
   need(s.msg === LOCAL && s.tone === '', 'index.html: hand-off line', s);

@@ -58,6 +58,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+from pathlib import Path
 import queue
 import signal
 import sys
@@ -96,12 +97,37 @@ PRODUCT = "OpenDive"                              # the name the person sees (me
 ESC_ESC_S = 0.5
 SHORTCUT_DEBOUNCE_S = 0.3
 TICK_FAST_S, TICK_SLOW_S, TICK_REST_AFTER_S = 0.02, 0.25, 2.0   # the drain timer (Shell.set_tick)
+WELCOME_AFTER_S = 0.8                             # the first run: the welcome opens this long after the start
+PANEL_FADE_IN_S, PANEL_FADE_OUT_S = 0.18, 0.22     # the panel's own fade (material + window shadow), with the capsule's
 SHADOW_AFTER_S = 0.1                              # after the text field opens or closes: the window shadow again
+KEY_CHECK_S = 0.15                                # after giving activation back: still key? order out and in
 FOCUS_CHECK_S = 0.25                              # after a click into the panel: give the keyboard back?
 FIELD_WAIT_S = 60.0                               # fastcu's keys wait at most this long for the pill's field
 
 # AppKit constants (numeric, so that this module imports without AppKit)
 NS_ACCESSORY = 1                                  # NSApplicationActivationPolicyAccessory
+NS_REGULAR = 0                                    # ...Regular: a Dock icon (the app; owner 12-18), a click = Settings
+ACTING_STATES = ("thinking", "acting", "typing", "confirming", "handed_off")
+DOT_RGB = (0x0A / 255, 0x7A / 255, 0xFF / 255)    # the HUD's accent (#0a7aff), as on tryopendive.com
+DOT_FAINT_ALPHA = 0.4
+
+
+def status_dot(state: str | None, listening: bool) -> str | None:
+    """The menu bar's status dot next to the bird (owner, 12-18): none when not listening and idle, faint while
+    listening, solid while working on a command (thinking, acting, typing, asking, handed off)."""
+    if state in ACTING_STATES:
+        return "solid"
+    if listening or state == "listening":
+        return "faint"
+    return None
+
+
+def dock_icon(env=None) -> bool:
+    """A Dock icon for the app (OPENDIVE_APP), not for the developer copy; FASTCU_DOCK=1/0 overrides."""
+    env = os.environ if env is None else env
+    if env.get("FASTCU_DOCK") in ("0", "1"):
+        return env["FASTCU_DOCK"] == "1"
+    return bool(env.get("OPENDIVE_APP"))
 STYLE_BORDERLESS, STYLE_NONACTIVATING = 0, 1 << 7  # NSWindowStyleMaskBorderless / ...NonactivatingPanel
 BACKING_BUFFERED = 2
 LEVEL_STATUS = 25                                 # NSStatusWindowLevel (kCGStatusWindowLevel)
@@ -710,7 +736,7 @@ def objc_classes() -> dict:
         pass
 
     protocols = []
-    for p in ("WKScriptMessageHandler", "WKNavigationDelegate", "NSMenuDelegate"):
+    for p in ("WKScriptMessageHandler", "WKNavigationDelegate", "NSMenuDelegate", "NSApplicationDelegate"):
         try:
             protocols.append(objc.protocolNamed(p))
         except Exception:
@@ -778,7 +804,7 @@ def objc_classes() -> dict:
         def setAct_(self, sender):
             _guard(self.shell.engine.command, E.command("mode", mode="act"))
 
-        def toggleHandoff_(self, sender):        # "Online hand-off" (fastcu.agent, docs/handoff.md)
+        def toggleHandoff_(self, sender):        # hand-off mode switch (fastcu.agent, docs/handoff.md)
             st = getattr(self.shell.engine.tr, "handoff_status", None) or {}
             _guard(self.shell.engine.command,
                    E.command("handoff_mode", mode="local" if st.get("mode") == "online" else "online"))
@@ -786,8 +812,33 @@ def objc_classes() -> dict:
         def quit_(self, sender):
             _guard(self.shell.quit)
 
+        def openSettings_(self, sender):         # the menu's Settings… (and Cmd-comma while a window is key)
+            _guard(self.shell.open_settings)
+
+        def openAbout_(self, sender):
+            _guard(self.shell.open_settings, "about")
+
+        def applicationDidBecomeActive_(self, note):
+            """A Dock app can come forward with nothing to show (the app in front was hidden or quit, Cmd-Tab):
+            it steps back a moment later unless a window of its own opened (Settings from the Dock)."""
+            self.performSelector_withObject_afterDelay_("stepBack:", None, 0.4)
+
+        def stepBack_(self, obj):
+            _guard(self.shell.step_back)
+
+        def applicationShouldHandleReopen_hasVisibleWindows_(self, app, visible):
+            """Opening OpenDive again (Finder, Spotlight, the Dock) while it runs: its Settings window."""
+            _guard(self.shell.open_settings)
+            return False
+
+        def openWelcome_(self, obj):             # the first run: the onboarding, once (fastcu/ui/prefs.py first_run)
+            _guard(self.shell.open_onboarding)
+
         def drain_(self, timer):
             _guard(self.shell.drain)
+
+        def keyCheck_(self, obj):
+            _guard(self.shell.reorder_unkey)
 
         def focusCheck_(self, obj):
             _guard(self.shell.focus_check)
@@ -815,8 +866,13 @@ class Shell:
     """Everything on the main thread. `run()` blocks until Quit."""
 
     def __init__(self, engine, outbox: "queue.Queue", shortcut: str = DEFAULT_SHORTCUT, hud_dir: str = HUD_DIR,
-                 type_shortcut: str = "", hold: str = ""):
+                 type_shortcut: str = "", hold: str = "", prefs=None):
         self.engine, self.outbox = engine, outbox
+        self.prefs = prefs                         # fastcu.ui.prefs.Prefs: the Settings window's state (or None)
+        self.settings_win = None                   # fastcu.ui.mac_settings.SettingsWindow, built on first open
+        self.onboarding = None                     # fastcu.ui.mac_onboarding.OnboardingWindow (the first run)
+        self._keys_down = False                    # the hold keys, as the onboarding's keycaps last showed them
+        self.shortcuts_paused = False              # the Settings window is recording a new shortcut
         self.hold_keys = hold or ""                # modifiers held alone to talk ("ctrl-opt"); "": no such thing
         self.hold = HoldToTalk(parse_hold(hold)) if hold else None
         self.primed = False                        # the microphone was opened ahead for a hold that may come
@@ -854,10 +910,15 @@ class Shell:
         C = objc_classes()
         self.AppKit, self.WebKit, self.Quartz = AppKit, WebKit, Quartz
         app = AppKit.NSApplication.sharedApplication()
-        app.setActivationPolicy_(NS_ACCESSORY)
+        # the Dock icon (the app): it never activates itself while listening or acting (the capsule is a
+        # non-activating panel); only a window the person opens (Settings, the onboarding) brings it forward,
+        # and then OpenDive may act on its own Settings like any front app
+        app.setActivationPolicy_(NS_REGULAR if dock_icon() else NS_ACCESSORY)
         self.app = app
         self.handler = C["Handler"].alloc().init()
         self.handler.shell = self
+        if app.delegate() is None:             # opening the app again while it runs shows Settings (the reopen event)
+            app.setDelegate_(self.handler)
         # an accessory app that is never active is a candidate for App Nap: its timer would be coalesced
         # to seconds. The token is kept for the life of the shell.
         self.activity = AppKit.NSProcessInfo.processInfo().beginActivityWithOptions_reason_(
@@ -874,6 +935,7 @@ class Shell:
         panel.setBecomesKeyOnlyIfNeeded_(False)   # key only when canBecomeKeyWindow (KeyFocus) says so
         panel.setWorksWhenModal_(True)
         panel.setHidesOnDeactivate_(False)        # the app is never active: never hide for that
+        _guard(panel.setCanHide_, False)          # a Dock app stepping back (NSApp.hide_) keeps the capsule
         panel.setLevel_(LEVEL_STATUS)
         panel.setCollectionBehavior_(JOIN_ALL_SPACES | STATIONARY | IGNORES_CYCLE | FULLSCREEN_AUX)
         panel.setOpaque_(False)
@@ -931,6 +993,7 @@ class Shell:
             ring.setBackgroundColor_(AppKit.NSColor.clearColor())
             ring.setIgnoresMouseEvents_(True)
             ring.setHasShadow_(False)
+            _guard(ring.setCanHide_, False)
             ring.setLevel_(LEVEL_STATUS - 1)
             ring.setCollectionBehavior_(JOIN_ALL_SPACES | STATIONARY | IGNORES_CYCLE | FULLSCREEN_AUX)
             ringview, ok = self._webview(ring.contentView().bounds(), "ring", "ring.html")
@@ -941,11 +1004,17 @@ class Shell:
             else:                                  # never an opaque window over the whole screen
                 del self.views["ring"], self.queues["ring"]
 
+        self._main_menu()
         self._menu()
         self._shortcut()
         self._type_shortcut()
         self._menu_shortcut()
         self._monitors()
+        if self.prefs is not None:
+            from .mac_settings import SettingsWindow
+            self.settings_win = SettingsWindow(self, self.prefs)
+            from .mac_onboarding import OnboardingWindow
+            self.onboarding = OnboardingWindow(self, self.prefs, keys=self.onboarding_keys())
         self.timer, self.tick_fast, self.last_event_t = None, None, time.monotonic()
         self.set_tick(True)
         return app
@@ -1027,34 +1096,274 @@ class Shell:
         menu.setDelegate_(self.handler)
         self.m_listen = menu.addItemWithTitle_action_keyEquivalent_("Start Listening", "toggleListen:", "")
         self.m_type = menu.addItemWithTitle_action_keyEquivalent_("Type a Command…", "typeCommand:", "")
-        for m, sc in ((self.m_listen, self.shortcut), (self.m_type, self.type_shortcut)):
-            mk = menu_key(sc)                      # the shortcut next to the item (display: the hot key acts)
-            if mk is not None:
-                m.setKeyEquivalent_(mk[0])
-                m.setKeyEquivalentModifierMask_(mk[1])
-        if self.hold is not None:                  # a line of help, not a command (no action: shown greyed)
-            menu.addItemWithTitle_action_keyEquivalent_(f"Hold {hold_label(self.hold_keys)} to Talk", None, "")
+        # a line of help, not a command (no action: shown greyed); hidden when there are no hold keys
+        self.m_hold = menu.addItemWithTitle_action_keyEquivalent_("", None, "")
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
-        self.m_act = menu.addItemWithTitle_action_keyEquivalent_("Act", "setAct:", "")
-        self.m_show = menu.addItemWithTitle_action_keyEquivalent_("Show me (dry run)", "setShow:", "")
-        self.m_handoff = menu.addItemWithTitle_action_keyEquivalent_("Online hand-off", "toggleHandoff:", "")
+        self.m_act = self.m_show = None        # OpenDive always acts; --show-me stays for development
+        self.m_handoff = None                  # reasoning / hand-off is chosen in Settings, not here
         menu.addItem_(AppKit.NSMenuItem.separatorItem())
+        items = [self.m_listen, self.m_type]
+        if self.prefs is not None:
+            m_set = menu.addItemWithTitle_action_keyEquivalent_("Settings…", "openSettings:", ",")
+            m_about = menu.addItemWithTitle_action_keyEquivalent_("About " + PRODUCT, "openAbout:", "")
+            items += [m_set, m_about]
+            menu.addItem_(AppKit.NSMenuItem.separatorItem())
         quit_ = menu.addItemWithTitle_action_keyEquivalent_("Quit " + PRODUCT, "quit:", "q")
-        for m in (self.m_listen, self.m_type, self.m_show, self.m_act, self.m_handoff, quit_):
+        for m in items + [quit_]:
             m.setTarget_(self.handler)
+        self._menu_keys()
         item.setMenu_(menu)
         self.status_item, self.menu = item, menu  # kept: a status item without a reference disappears
         self.update_menu()
 
+    def _menu_keys(self) -> None:
+        """The shortcuts shown next to the menu's items and the hold line (again after a change in Settings)."""
+        for m, sc in ((self.m_listen, self.shortcut), (self.m_type, self.type_shortcut)):
+            mk = menu_key(sc)                      # the shortcut next to the item (display: the hot key acts)
+            m.setKeyEquivalent_(mk[0] if mk else "")
+            m.setKeyEquivalentModifierMask_(mk[1] if mk else 0)
+        if getattr(self, "m_hold", None) is not None:
+            self.m_hold.setTitle_(f"Hold {hold_label(self.hold_keys)} to Talk" if self.hold is not None else "")
+            self.m_hold.setHidden_(self.hold is None)
+
+    def _main_menu(self) -> None:
+        """An accessory app has no menu bar of its own, but its main menu's key equivalents still work while one
+        of its windows is key: Cmd-C / Cmd-V / Cmd-A / Cmd-Z in a text field (the Settings window's API key, the
+        capsule's text field), Cmd-W, Cmd-comma, Cmd-Q."""
+        AppKit = self.AppKit
+        app = AppKit.NSApplication.sharedApplication()
+        if app.mainMenu() is not None and app.mainMenu().numberOfItems() > 1:
+            return                                 # someone (a test host) made one already
+        main = AppKit.NSMenu.alloc().initWithTitle_("Main")
+
+        def sub(title):
+            item = main.addItemWithTitle_action_keyEquivalent_(title, None, "")
+            m = AppKit.NSMenu.alloc().initWithTitle_(title)
+            item.setSubmenu_(m)
+            return m
+
+        def add(m, title, action, key, mods=None, target=None):
+            it = m.addItemWithTitle_action_keyEquivalent_(title, action, key)
+            if mods is not None:
+                it.setKeyEquivalentModifierMask_(mods)
+            if target is not None:
+                it.setTarget_(target)
+            return it
+
+        appm = sub(PRODUCT)
+        if self.prefs is not None:
+            add(appm, "About " + PRODUCT, "openAbout:", "", target=self.handler)
+            appm.addItem_(AppKit.NSMenuItem.separatorItem())
+            add(appm, "Settings…", "openSettings:", ",", target=self.handler)
+            appm.addItem_(AppKit.NSMenuItem.separatorItem())
+        add(appm, "Quit " + PRODUCT, "quit:", "q", target=self.handler)
+        edit = sub("Edit")
+        add(edit, "Undo", "undo:", "z")
+        add(edit, "Redo", "redo:", "z", FLAG_CMD | FLAG_SHIFT)
+        edit.addItem_(AppKit.NSMenuItem.separatorItem())
+        add(edit, "Cut", "cut:", "x")
+        add(edit, "Copy", "copy:", "c")
+        add(edit, "Paste", "paste:", "v")
+        add(edit, "Select All", "selectAll:", "a")
+        win = sub("Window")
+        add(win, "Close", "performClose:", "w")
+        add(win, "Minimize", "performMiniaturize:", "m")
+        app.setMainMenu_(main)
+        self.main_menu = main
+
+    # -- the Settings window (fastcu/ui/mac_settings.py, fastcu/ui/prefs.py)
+    def step_back(self) -> None:
+        """Active with no window of its own: hidden, so the app the person was using is in front again."""
+        AppKit = self.AppKit
+        app = AppKit.NSApp
+        if not app.isActive() or not dock_icon():
+            return
+        if any(w.isVisible() and w.canBecomeMainWindow() for w in app.windows()):
+            return
+        if self.panel is not None and self.panel.isKeyWindow():
+            return                                 # the capsule's text field or a card has the keyboard
+        dlog("active with no window: stepping back")
+        app.hide_(None)
+
+    def open_settings(self, pane: str | None = None) -> None:
+        if self.settings_win is None:
+            return
+        self._hold_spoilt()
+        self.set_tick(True)
+        self.settings_win.show(pane)
+
+    def onboarding_keys(self) -> dict:
+        """What the onboarding draws: the hold keys as keycaps, the listen and type shortcuts as labels."""
+        from .mac_onboarding import key_names, shortcut_caps
+        caps, names = key_names(self.hold_keys if self.hold is not None else "")
+        lcaps, lnames = shortcut_caps(self.shortcut)
+        return {"hold": caps or ["⌃", "⌥"], "holdNames": names or ["control", "option"],
+                "listenCaps": lcaps, "listenNames": lnames,
+                "listen": shortcut_label(self.shortcut),
+                "type": shortcut_label(self.type_shortcut) if self.type_shortcut else ""}
+
+    def open_onboarding(self) -> None:
+        if self.onboarding is None:
+            return
+        self._hold_spoilt()
+        self.set_tick(True)
+        self.onboarding.keys = self.onboarding_keys()
+        self.onboarding.show()
+
+    def close_settings(self) -> None:
+        if self.settings_win is not None:
+            self.settings_win.close()
+
+    def drag_settings(self) -> None:
+        """The page's own drag areas below the strip (the brand): a window drag from the current mouse-down."""
+        ev = self.AppKit.NSApp.currentEvent()
+        w = getattr(self.settings_win, "window", None)
+        if ev is not None and w is not None and int(ev.type()) == EV_LEFT_DOWN:
+            _guard(w.performWindowDragWithEvent_, ev)
+
+    def permissions(self) -> dict:
+        """True / False / None (unknown) for what the Privacy pane lists."""
+        out = {"microphone": None, "accessibility": None, "screen": None}
+        try:
+            import ApplicationServices as AS
+            out["accessibility"] = bool(AS.AXIsProcessTrusted())
+        except Exception:
+            pass
+        pre = getattr(self.Quartz, "CGPreflightScreenCaptureAccess", None)
+        if pre is not None:
+            out["screen"] = bool(_guard(pre))
+        try:
+            import AVFoundation as AV
+            st = int(AV.AVCaptureDevice.authorizationStatusForMediaType_(AV.AVMediaTypeAudio))
+            out["microphone"] = {3: True, 1: False, 2: False}.get(st)     # 0: not asked yet
+        except Exception:
+            pass
+        return out
+
+    def open_url(self, url: str, reveal: bool = False) -> None:
+        from Foundation import NSURL
+        ws = self.AppKit.NSWorkspace.sharedWorkspace()
+        if reveal:                                 # a file: shown in Finder (made first if it does not exist)
+            path = os.path.expanduser(url[len("file://"):] if url.startswith("file://") else url)
+            if not os.path.exists(path):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "a").close()
+            ws.activateFileViewerSelectingURLs_([NSURL.fileURLWithPath_(path)])
+            return
+        ws.openURL_(NSURL.URLWithString_(url))
+
+    def copy_text(self, text: str) -> None:
+        pb = self.AppKit.NSPasteboard.generalPasteboard()
+        pb.clearContents()
+        pb.setString_forType_(text, self.AppKit.NSPasteboardTypeString)
+
+    def _close_hotkeys(self) -> None:
+        for name in ("hotkey", "type_hotkey", "menu_hotkey"):
+            hk = getattr(self, name, None)
+            if hk is not None:
+                hk.close()
+            setattr(self, name, None)
+
+    def pause_shortcuts(self, on: bool) -> None:
+        """While Settings records a new shortcut, OpenDive's own shortcuts and hold keys do nothing (a hot key
+        would swallow the very keys being recorded)."""
+        on = bool(on)
+        if on == self.shortcuts_paused:
+            return
+        self.shortcuts_paused = on
+        if on:
+            self._hold_spoilt()
+            self._close_hotkeys()
+        else:
+            self._shortcut()
+            self._type_shortcut()
+            self._menu_shortcut()
+        log("shortcuts " + ("paused (Settings is recording one)" if on else "back on"))
+
+    def rebind(self, key: str, value: str) -> str:
+        """A shortcut changed in Settings: registered at once. Returns "" or why it did not take (the old one
+        stays then)."""
+        value = "" if str(value or "").lower() in ("", "none") else str(value).lower()
+        self.pause_shortcuts(False)
+        if key == "ui.shortcut":
+            if not value or value == self.shortcut:
+                return ""
+            code, flags = parse_shortcut(value)
+            hk = CarbonHotKey(code, flags, lambda: self.on_shortcut("hot key"))
+            st = hk.register()
+            if st != 0:
+                return f"macOS would not take {shortcut_label(value)} ({st}). Try another."
+            if self.hotkey is not None:
+                self.hotkey.close()
+            self.hotkey, self.shortcut, self.key_code, self.key_flags = hk, value, code, flags
+            log(f"shortcut now {shortcut_label(value)}")
+        elif key == "ui.type_shortcut":
+            if value == self.type_shortcut:
+                return ""
+            if self.type_hotkey is not None:
+                self.type_hotkey.close()
+                self.type_hotkey = None
+            self.type_shortcut, self.type_key = value, (parse_shortcut(value) if value else None)
+            if value:
+                hk = CarbonHotKey(self.type_key[0], self.type_key[1], self.type_input, hotkey_id=2)
+                st = hk.register()
+                if st != 0:
+                    self.type_shortcut, self.type_key = "", None
+                    return f"macOS would not take {shortcut_label(value)} ({st}). Try another."
+                self.type_hotkey = hk
+            log(f"type shortcut now {shortcut_label(value) if value else 'off'}")
+        elif key == "ui.hold":
+            if value == self.hold_keys:
+                return ""
+            flags = parse_hold(value) if value else 0
+            self._hold_spoilt()
+            for m in getattr(self, "hold_monitors", []):
+                _guard(self.AppKit.NSEvent.removeMonitor_, m)
+            self.hold_monitors = []
+            MODS_HELD.clear()
+            self.hold_keys, self.hold = value, (HoldToTalk(flags) if value else None)
+            self._hold_monitors()
+        else:
+            return ""
+        _guard(self._menu_keys)
+        return ""
+
+    def _bird_icon(self):
+        """OpenDive's bird as a menu-bar template image (assets/icon/MenuBarIconTemplate.png and @2x; in the app
+        they sit in Contents/Resources), or None when the files aren't there."""
+        if getattr(self, "_bird", None) is not None:
+            return self._bird or None
+        AppKit = self.AppKit
+        self._bird = False
+        here = Path(__file__).resolve()
+        for folder in (here.parents[3], here.parents[2] / "assets" / "icon"):   # app Resources, then a checkout
+            one, two = folder / "MenuBarIconTemplate.png", folder / "MenuBarIconTemplate@2x.png"
+            if not one.is_file():
+                continue
+            try:
+                img = AppKit.NSImage.alloc().initWithSize_((18, 18))
+                for f in (one, two):
+                    rep = AppKit.NSImageRep.imageRepWithContentsOfFile_(str(f)) if f.is_file() else None
+                    if rep is not None:
+                        rep.setSize_((18, 18))
+                        img.addRepresentation_(rep)
+                img.setTemplate_(True)
+                img.setAccessibilityDescription_(PRODUCT)
+                self._bird = img
+            except Exception:
+                self._bird = False
+            break
+        return self._bird or None
+
     def _status_icon(self, listening: bool) -> None:
-        """A small template symbol (about 22 pt, so it is less likely to be pushed under the notch than the
-        name), filled while listening; the name stays as tooltip and accessibility label. No symbol: the name."""
+        """OpenDive's bird (a template image macOS tints for light and dark menu bars), the same while listening
+        (the owner, 12-17: "Dont change menu icon when speaking"; the capsule shows that). The name stays as
+        tooltip and accessibility label; with no image at all, the name itself."""
         AppKit = self.AppKit
         b = self.status_item.button()
-        img = None
+        img = self._bird_icon()
         try:
-            img = AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(
-                STATUS_SYMBOL_ON if listening else STATUS_SYMBOL, PRODUCT)
+            img = img or AppKit.NSImage.imageWithSystemSymbolName_accessibilityDescription_(STATUS_SYMBOL, PRODUCT)
         except Exception:
             img = None
         if img is None:
@@ -1065,13 +1374,38 @@ class Shell:
         b.setTitle_("")
         b.setToolTip_(PRODUCT)
 
+    def _status_dot(self, kind: str | None) -> None:
+        """A 6 pt dot at the bird's lower right: its own layer-backed view, so the bird stays a template image."""
+        if getattr(self, "dot_kind", "unset") == kind:
+            return
+        self.dot_kind = kind
+        AppKit = self.AppKit
+        b = self.status_item.button()
+        v = getattr(self, "dot_view", None)
+        if v is None:
+            if kind is None:
+                return
+            bw, bh = b.bounds().size.width, b.bounds().size.height
+            d = 6.0
+            v = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(max(0.0, bw - d - 1.0), 2.0, d, d))
+            v.setWantsLayer_(True)
+            v.layer().setCornerRadius_(d / 2)
+            v.layer().setBackgroundColor_(AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(*DOT_RGB, 1.0).CGColor())
+            v.setAutoresizingMask_(AppKit.NSViewMinXMargin | AppKit.NSViewMaxYMargin)
+            b.addSubview_(v)
+            self.dot_view = v
+        v.setHidden_(kind is None)
+        v.setAlphaValue_(1.0 if kind == "solid" else DOT_FAINT_ALPHA)
+
     def update_menu(self):
         tr = self.engine.tr
         if getattr(self, "status_item", None) is not None and hasattr(self.AppKit, "NSImage"):
             self._status_icon(bool(tr.listening))
+            _guard(self._status_dot, status_dot(getattr(tr, "state", None), bool(tr.listening)))
         self.m_listen.setTitle_("Stop Listening" if tr.listening else "Start Listening")
-        self.m_show.setState_(1 if tr.mode == "show" else 0)
-        self.m_act.setState_(1 if tr.mode == "act" else 0)
+        for item, mode in ((getattr(self, "m_show", None), "show"), (getattr(self, "m_act", None), "act")):
+            if item is not None:
+                item.setState_(1 if tr.mode == mode else 0)
         if getattr(self, "m_handoff", None) is not None:   # checked: online hand-off on (else local only)
             st = getattr(tr, "handoff_status", None) or {}
             self.m_handoff.setState_(1 if st.get("mode") == "online" else 0)
@@ -1120,8 +1454,16 @@ class Shell:
         self._hold_spoilt()
         AppKit = self.AppKit
         self.update_menu()
+        prev = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         AppKit.NSApp.activateIgnoringOtherApps_(True)       # an accessory app's pop-up menu tracks only when active
         self.menu.popUpMenuPositioningItem_atLocation_inView_(None, AppKit.NSEvent.mouseLocation(), None)
+        try:                                                # the menu is closed: the app in front before gets the
+            win = AppKit.NSApp.keyWindow()                  # keyboard back, unless an item opened a window here
+            if (prev is not None and int(prev.processIdentifier()) != os.getpid() and not bool(prev.isTerminated())
+                    and (win is None or not win.canBecomeMainWindow())):
+                prev.activateWithOptions_(0)
+        except Exception:
+            pass
 
     def _monitors(self):
         M = self.AppKit.NSEvent
@@ -1135,21 +1477,28 @@ class Shell:
             M.addLocalMonitorForEventsMatchingMask_handler_(MASK_KEYDOWN, local_key),
             M.addGlobalMonitorForEventsMatchingMask_handler_(MASK_MOUSEDOWN, lambda ev: _guard(self.on_click, ev)),
         ) if m is not None]
-        if self.hold is not None:                  # the hold keys: modifiers alone, seen as flags-changed events
-
-            def local_flags(ev):
-                _guard(self.on_flags, ev)
-                return ev
-
-            hm = [m for m in (
-                M.addGlobalMonitorForEventsMatchingMask_handler_(MASK_FLAGS, lambda ev: _guard(self.on_flags, ev)),
-                M.addLocalMonitorForEventsMatchingMask_handler_(MASK_FLAGS, local_flags)) if m is not None]
-            self.hold_monitors = hm
-            log(f"hold {hold_label(self.hold_keys)} to talk: " + ("on" if len(hm) == 2 else
-                "the key monitor could not be installed (Accessibility / Input Monitoring?)"))
+        self._hold_monitors()
         if len(self.monitors) < 3:
             log("a global event monitor could not be installed (Accessibility / Input Monitoring?): Esc Esc and "
                 "'your input takes control back' may not work")
+
+    def _hold_monitors(self) -> None:
+        """The hold keys: modifiers alone, seen as flags-changed events (none when there are no hold keys)."""
+        self.hold_monitors = []
+        if self.hold is None:
+            return
+        M = self.AppKit.NSEvent
+
+        def local_flags(ev):
+            _guard(self.on_flags, ev)
+            return ev
+
+        hm = [m for m in (
+            M.addGlobalMonitorForEventsMatchingMask_handler_(MASK_FLAGS, lambda ev: _guard(self.on_flags, ev)),
+            M.addLocalMonitorForEventsMatchingMask_handler_(MASK_FLAGS, local_flags)) if m is not None]
+        self.hold_monitors = hm
+        log(f"hold {hold_label(self.hold_keys)} to talk: " + ("on" if len(hm) == 2 else
+            "the key monitor could not be installed (Accessibility / Input Monitoring?)"))
 
     # -- input
     def panel_shown(self) -> bool:
@@ -1201,23 +1550,58 @@ class Shell:
 
     def show_panel(self, on: bool) -> None:
         """The HUD panel on / off the screen (never key by this: canBecomeKeyWindow decides that)."""
+        if on and self.onboarding is not None and self.onboarding.is_open():
+            on = False                             # the onboarding shows the words itself: no capsule over it
         if on == self.visible:
             return
         dlog(f"panel {'shown' if on else 'hidden'}")
         self.visible = on
         if on:
+            self._set_alpha(0.0)                   # the material and shadow come in with the capsule, not before it
             self.panel.orderFrontRegardless()
+            self.fade_panel(1.0)
         else:
             self.panel.orderOut_(None)
+
+    def _set_alpha(self, alpha: float) -> None:
+        self.panel_alpha = alpha
+        if hasattr(self.panel, "setAlphaValue_"):
+            _guard(lambda: self.panel.setAlphaValue_(alpha))
+
+    def fade_panel(self, alpha: float) -> None:
+        """The whole panel (the material behind the page and the window's shadow) to alpha, over the capsule's own
+        fade. Before, only the page faded: the frosted material and the shadow stayed until the panel went off the
+        screen, a grey ghost of the capsule for a moment (owner, 2026-12-18: "leaves behind almost a shadow")."""
+        if getattr(self, "panel_alpha", 1.0) == alpha:
+            return
+        self.panel_alpha = alpha
+        p = self.panel
+        if not hasattr(p, "setAlphaValue_"):
+            return
+
+        def group(ctx):
+            ctx.setDuration_(PANEL_FADE_IN_S if alpha > 0 else PANEL_FADE_OUT_S)
+            p.animator().setAlphaValue_(alpha)
+        try:
+            self.AppKit.NSAnimationContext.runAnimationGroup_completionHandler_(group, None)
+        except Exception:
+            _guard(lambda: p.setAlphaValue_(alpha))
 
     # -- the hold keys (push to talk)
     def on_flags(self, ev) -> None:
         """A modifier key went down or up (ours never do: fastcu posts keys with their flags, no modifier keys)."""
+        if self.hold is None or self.shortcuts_paused:
+            return
         cg = ev.CGEvent()
         if cg is not None and int(self.Quartz.CGEventGetIntegerValueField(cg, SOURCE_USER_DATA)) == SYNTHETIC_MARK:
             return
         now = time.monotonic()
         res = self.hold.flags(int(ev.modifierFlags()) & MODS, now)
+        down = self.hold.down_at is not None
+        if down != self._keys_down:
+            self._keys_down = down
+            if self.onboarding is not None:        # the onboarding's keycaps light up while the keys are down
+                _guard(self.onboarding.event, {"type": "keys", "down": down})
         if self.hold.down_at is not None:          # what OpenDive types and clicks waits for the release
             MODS_HELD.set()
         else:
@@ -1267,7 +1651,7 @@ class Shell:
 
     def on_key(self, ev, local: bool):
         obs = observe(ev, self.Quartz)
-        if self.own.is_ours(obs):
+        if self.own.is_ours(obs) or self.shortcuts_paused:
             return
         if not (obs["code"] == self.key_code and obs["flags"] == self.key_flags):
             self._hold_spoilt()
@@ -1303,27 +1687,49 @@ class Shell:
             self.relinquish_key()
 
     def relinquish_key(self) -> None:
-        """Give the keyboard back to the front app without activating fastcu: canBecomeKeyWindow is already
-        false (KeyFocus), so ordering the panel out and in again leaves it visible and not key."""
+        """Give the keyboard back to the front app without activating fastcu: the app the person was in is
+        activated again, and since a non-activating panel stays key while another app is active, the panel is
+        ordered out and in (canBecomeKeyWindow is already false, KeyFocus), with screen updates held so that
+        the capsule does not blink."""
         if self.panel.isKeyWindow() and not self.focus.wants_key():
-            self.panel.orderOut_(None)
-            if self.visible:
-                self.panel.orderFrontRegardless()
             self.give_back_activation()
+            self.reorder_unkey()
 
-    def give_back_activation(self) -> None:
+    def reorder_unkey(self) -> None:
+        if self.panel.isKeyWindow() and not self.focus.wants_key():
+            # a non-activating panel stays key while another app is active (seen on the owner's Mac 12-18 after
+            # every confirm), so it is ordered out and in; screen updates held meanwhile, so that it does not blink
+            dlog("panel still key: ordered out and in")
+            off = getattr(self.AppKit, "NSDisableScreenUpdates", None)
+            on = getattr(self.AppKit, "NSEnableScreenUpdates", None)
+            held = False
+            if off is not None and on is not None:
+                try:
+                    off()
+                    held = True
+                except Exception as e:                 # noqa: BLE001 - only the blink is at stake
+                    dlog(f"screen updates not held: {e}")
+            try:
+                self.panel.orderOut_(None)
+                if self.visible:
+                    self.panel.orderFrontRegardless()
+            finally:
+                if held:
+                    _guard(on)
+
+    def give_back_activation(self) -> bool:
         """While the panel is key, AppKit counts fastcu as the active app; ordering the panel out then hands
         the keyboard to whatever window the window server picks (on the Mac: Finder's desktop window, not the
         Finder window the person was in). Re-activating the app that was frontmost when the panel became key
         gives the keyboard back to that app's own key window."""
         prev, self.front_before_key = self.front_before_key, None
         if prev is None or bool(prev.isTerminated()) or int(prev.processIdentifier()) == os.getpid():
-            return
+            return False
         try:                                       # a command brought another app forward meanwhile ("open my
             now = self.AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()   # browser"): it keeps the front
             if now is not None and int(now.processIdentifier()) not in (os.getpid(), int(prev.processIdentifier())):
                 dlog(f"activation not given back to {prev.localizedName()}: {now.localizedName()} came forward")
-                return
+                return False
         except Exception:
             pass
         app = self.AppKit.NSApplication.sharedApplication()
@@ -1331,6 +1737,7 @@ class Shell:
             _guard(app.yieldActivationToApplication_, prev)
         _guard(prev.activateWithOptions_, 0)
         dlog(f"activation given back to {prev.localizedName()}")
+        return True
 
     def keys_leave_panel(self) -> None:
         """GatedOps.before_keys, on the ENGINE thread, before fastcu posts a key: if the panel has the
@@ -1390,6 +1797,8 @@ class Shell:
             if DEBUG and e.get("type") != "level":
                 dlog(f"event {e.get('type')} {e.get('state', '')}")
             hud += self.queues["hud"].push(e)
+            if self.onboarding is not None:
+                self.onboarding.event(e)           # (only while it is open; it keeps what its Try it step needs)
             if e["type"] == "hello":
                 for n in self.notices:
                     hud += self.queues["hud"].push(n)
@@ -1450,6 +1859,8 @@ class Shell:
                 return
             self.show_panel(False)
             return
+        if self.visible:                           # fading out with the page, or back in if it came back first
+            self.fade_panel(0.0 if c.get("fading") else 1.0)
         h = panel_height(c["height"])
         f = self.panel.frame()
         if abs(f.size.height - h) > 0.5:
@@ -1580,6 +1991,10 @@ class Shell:
             self.menu_hotkey.close()
         if self.timer is not None:
             self.timer.invalidate()
+        if self.settings_win is not None:
+            _guard(self.settings_win.shutdown)
+        if self.onboarding is not None:
+            _guard(self.onboarding.shutdown)
         _guard(self.engine.close)
         t = getattr(self.engine, "thread", None)
         if t is not None:
@@ -1606,6 +2021,8 @@ class Shell:
         if DEBUG:                                  # kill -USR1 <pid>: as if the shortcut was pressed
             signal.signal(signal.SIGUSR1, lambda *a: _guard(self.on_shortcut, "debug signal"))
         self.engine.start()
+        if self.settings_win is not None and getattr(self.prefs, "first_run", False):
+            self.handler.performSelector_withObject_afterDelay_("openWelcome:", None, WELCOME_AFTER_S)
         try:
             app.run()
         finally:
@@ -1613,9 +2030,9 @@ class Shell:
 
 
 def run(engine, outbox: "queue.Queue", shortcut: str = DEFAULT_SHORTCUT, type_shortcut: str = "",
-        hold: str = "") -> int:
+        hold: str = "", prefs=None) -> int:
     """Start the shell (main thread) and the engine (worker thread); returns when the person quits."""
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError("the Mac interface must run on the main thread")
-    Shell(engine, outbox, shortcut=shortcut, type_shortcut=type_shortcut, hold=hold).run()
+    Shell(engine, outbox, shortcut=shortcut, type_shortcut=type_shortcut, hold=hold, prefs=prefs).run()
     return 0

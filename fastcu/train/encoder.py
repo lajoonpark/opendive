@@ -7,6 +7,8 @@ no network; it is never a fallback for a missing model.
 """
 from __future__ import annotations
 
+import os
+
 import string
 
 import torch
@@ -42,6 +44,23 @@ def _tiny_config(tok, tiny: dict, num_labels: int | None = None):
     return BertConfig(**kw)
 
 
+# A backbone named without a revision is loaded at this commit (the one OpenDive's setup downloads), so the app
+# needs nothing from the network once it is cached (owner 12-18: no requests after setup).
+PINNED = {"sentence-transformers/all-MiniLM-L6-v2": "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"}
+
+
+def cached_folder(name: str, revision: str | None) -> str | None:
+    """The local snapshot folder of a Hugging Face repo at `revision`, or None when it is not (fully) cached.
+    Loading from the folder makes no network request (from_pretrained with a repo id lists the repo's files)."""
+    if os.path.isdir(name):
+        return name
+    try:
+        from huggingface_hub import snapshot_download
+        return snapshot_download(name, revision=revision, local_files_only=True)
+    except Exception:  # noqa: BLE001 - not cached: the caller downloads it
+        return None
+
+
 def load_backbone(name: str, revision: str | None, tiny: dict, seed: int, seq_cls: bool = False):
     """(tokenizer, model). seq_cls=True loads a 1-logit sequence classifier (cross-encoder)."""
     from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
@@ -53,6 +72,10 @@ def load_backbone(name: str, revision: str | None, tiny: dict, seed: int, seq_cl
             return tok, BertForSequenceClassification(_tiny_config(tok, tiny, num_labels=1))
         from transformers import BertModel
         return tok, BertModel(_tiny_config(tok, tiny), add_pooling_layer=False)
+    revision = revision or PINNED.get(name)
+    local = cached_folder(name, revision)
+    if local is not None:
+        name, revision = local, None
     tok = AutoTokenizer.from_pretrained(name, revision=revision)
     if not getattr(tok, "is_fast", False):
         raise ValueError(f"{name}: a fast tokenizer is required (offsets for slot spans)")

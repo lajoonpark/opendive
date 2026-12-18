@@ -283,7 +283,13 @@ ROLE_NAMES = {
     "AXCheckBox": "checkbox", "AXRadioButton": "radio button", "AXMenuButton": "menu button",
     "AXPopUpButton": "pop-up button", "AXRow": "row", "AXDisclosureTriangle": "disclosure triangle",
     "AXSlider": "slider", "AXSwitch": "switch", "AXToggle": "toggle", "AXTab": "tab",
+    "AXMenuItem": "menu item",            # items of an open pop-up menu (the menu bar is read apart)
 }
+# Goal mode reads these too (date and time pickers: Calendar's start time, Reminders' time, Go to Date).
+GOAL_ROLE_NAMES = {"AXDateTimeArea": "date field", "AXIncrementor": "stepper", "AXStepper": "stepper"}
+# Value-labelled controls ("None", "Never", "On") get the text just before them: "Alert: None".
+SIDE_LABELLED = {"pop-up button", "menu button", "slider", "switch", "toggle", "checkbox", "combo box", "date field",
+                 "stepper"}
 SUBROLE_NAMES = {"AXSearchField": "search field", "AXSecureTextField": "password field",
                  "AXTabButton": "tab", "AXSwitch": "switch", "AXToggle": "toggle"}
 TEXT_ROLES = {"text field", "text area", "search field", "combo box", "password field"}
@@ -299,6 +305,11 @@ def role_name(node: dict, parent_role: str = "") -> str | None:
     role = node.get("role") or ""
     base = ROLE_NAMES.get(role)
     if base is None:
+        from . import walk as _W
+        base = GOAL_ROLE_NAMES.get(role) if _W.GOAL_READ else None
+        if base is None and _W.GOAL_READ and role == "AXGroup" and _tap_row(node):
+            return "item"
+    if base is None:
         return None
     sub = node.get("subrole") or ""
     if sub in SUBROLE_NAMES:
@@ -306,6 +317,32 @@ def role_name(node: dict, parent_role: str = "") -> str | None:
     if role == "AXRadioButton" and parent_role == "AXTabGroup":
         return "tab"
     return base
+
+
+def _texts(node: dict, n: int, max_depth: int = 4) -> list[str]:
+    """Up to `n` distinct static texts below a node, in reading order."""
+    out, stack = [], [(c, 1) for c in reversed(node.get("children") or ())]
+    while stack and len(out) < n:
+        c, d = stack.pop()
+        if not isinstance(c, dict) or c.get("unread"):
+            continue
+        if c.get("role") == "AXStaticText":
+            v = T.clean(c.get("value") or c.get("title") or "")
+            if v and v not in out:
+                out.append(v)
+        if d < max_depth:
+            stack.extend((k, d + 1) for k in reversed(c.get("children") or ()))
+    return out
+
+
+def _tap_row(node: dict) -> bool:
+    """Goal mode: a SwiftUI / Catalyst list row that is a group holding one text and nothing to press
+    (Podcasts' episode search results: "Acquired, 03/28/2022 · 1 hr 53 min, Nvidia Part I ..."); a click on
+    it opens the item."""
+    kids = [c for c in (node.get("children") or ()) if isinstance(c, dict)]
+    f = node.get("frame")
+    return (len(kids) == 1 and kids[0].get("role") == "AXStaticText" and not T.clean(node.get("title"))
+            and isinstance(f, (list, tuple)) and len(f) == 4 and 24 <= f[3] <= 140 and f[2] >= 120)
 
 
 def descendant_text(node: dict, max_depth: int = 4) -> str:
@@ -344,11 +381,69 @@ def element_label(node: dict, role: str) -> tuple[str, str]:
     if sub in WINDOW_BUTTONS:
         return WINDOW_BUTTONS[sub], "subrole"
     text = descendant_text(node)
+    if text and role == "row" and _goal_read():
+        # the Fonts panel's family rows read "Aa" (a sample) before the name: "Aa Futura"
+        more = [t for t in _texts(node, 3) if t != text]
+        if more:
+            text = " ".join([text] + more)
     if text:
         return text, ("row_text" if role == "row" else "child_text")
     if role in TEXT_ROLES:
         return role, "role"                       # an unlabeled field is still a target
     return "", ""
+
+
+MAX_OPEN_MENU_ITEMS = 400          # goal mode: a font menu has ~280 families
+
+
+def _date_rows(kids: list, sides: list) -> None:  # and untitled switches
+    """Goal mode: a date / time picker's label sits to its left in the same row but may come after it among
+    the siblings (Calendar's event editor: two AXDateTimeArea, then "Starts:"). Fill the side label from the
+    row and mark which part each picker shows (left one the date, right one the time, when two share a row)."""
+    def row_of(f):
+        return f[1] + f[3] / 2 if f and len(f) == 4 else None
+    texts = [c for c in kids if c.get("role") == "AXStaticText" and isinstance(c.get("value"), str) and c.get("frame")]
+    dates = [i for i, c in enumerate(kids) if c.get("role") == "AXDateTimeArea" and c.get("frame")]
+    # untitled switches / checkboxes too: Reminders' "Time" switch sits right of its label, below "Tomorrow"
+    switches = [i for i, c in enumerate(kids) if c.get("role") == "AXCheckBox" and c.get("frame")
+                and not T.clean(c.get("title")) and not T.clean(c.get("description"))]
+    for i in dates + switches:
+        f = kids[i]["frame"]
+        y = row_of(f)
+        # the row's own label wins over the sibling just before (that is the row above's: "All Day:")
+        reach = 220 if i in dates else 320            # a switch sits at the row's right edge
+        left = [t for t in texts if abs(row_of(t["frame"]) - y) <= max(8, f[3] / 2)
+                and t["frame"][0] + t["frame"][2] <= f[0] + 4 and f[0] - (t["frame"][0] + t["frame"][2]) < reach]
+        if left:
+            t = max(left, key=lambda t: t["frame"][0])
+            sides[i] = T.clean(t["value"]) if len(T.clean(t["value"])) <= 40 else sides[i]
+        if i not in dates:
+            continue
+        same = sorted((j for j in dates if abs(row_of(kids[j]["frame"]) - y) <= max(8, f[3] / 2)),
+                      key=lambda j: kids[j]["frame"][0])
+        if len(same) == 2:
+            kids[i]["_part"] = "date" if same[0] == i else "time"
+
+
+def _date_label(node: dict, label: str, source: str) -> tuple[str, str]:
+    """"2026-12-22 10:00" -> "Dec 22, 2026" (date part) / "10:00 AM" (time part) / both."""
+    import datetime as dt
+    v = node.get("value")
+    try:
+        d = dt.datetime.strptime(v, T.DATE_FORMAT) if isinstance(v, str) else None
+    except ValueError:
+        d = None
+    if d is None:
+        return (label, source) if label else ("date field", "role")
+    part = node.get("_part")
+    day, hm = d.strftime("%b %-d, %Y"), d.strftime("%-I:%M %p")
+    text = day if part == "date" else hm if part == "time" else f"{day} {hm}"
+    return text, "value"
+
+
+def _goal_read() -> bool:
+    from . import walk as _W
+    return bool(_W.GOAL_READ)
 
 
 def _priority(role: str, in_web: bool) -> int:
@@ -370,24 +465,45 @@ def element_candidates(window: dict | None, app_name: str, max_elements: int = 1
     found: list[dict] = []
     index: dict[tuple[str, str], dict] = {}
 
-    # (node, parent role, inside a row)
-    stack = [(window, "", False)]
+    # (node, parent role, inside a row, text of the static text just before it among its siblings)
+    stack = [(window, "", False, "", win_frame)]
     while stack:
-        node, parent_role, in_row = stack.pop()
+        node, parent_role, in_row, side, wf = stack.pop()
         if not isinstance(node, dict) or node.get("unread"):
             continue
         role = role_name(node, parent_role)
         frame = node.get("frame")
+        if node is not window and node.get("role") == "AXWindow" and T.has_area(frame or ()):
+            wf = frame              # a floating panel read with the window (fastcu.mac.ax): visible in its own frame
         visible = not node.get("offscreen")
-        if visible and frame is not None:
-            visible = T.has_area(frame) and T.overlaps(frame, win_frame)
-        if role is not None and node is not window and not (in_row and role in TEXT_ROLES):
+        # goal mode: an open menu's items past the screen edge (a long font menu scrolls) still press by AX
+        open_item = node.get("role") == "AXMenuItem" and _goal_read()
+        if visible and frame is not None and not open_item:
+            visible = T.has_area(frame) and T.overlaps(frame, wf)
+        # a field inside a row is a file name in Finder (the row is the target); goal mode keeps a field that has
+        # its own label before it in the row (Contacts' card: "mobile" then the phone number field)
+        row_field = in_row and role in TEXT_ROLES and bool(side) and _goal_read()
+        if role is not None and node is not window and (row_field or not (in_row and role in TEXT_ROLES)):
             if not visible:
                 stats["offscreen"] += 1
             elif node.get("enabled") is False and not keep_disabled:
                 stats["disabled_skipped"] += 1
             else:
                 label, source = element_label(node, role)
+                if row_field:
+                    v = node.get("value")
+                    label = f"{side.rstrip(': ')}: {T.clean(v) if isinstance(v, str) and T.clean(v) else '(empty)'}"
+                    label, source = label.replace("\u202d", "").replace("\u202c", ""), "side"
+                if role == "date field" and _goal_read():
+                    label, source = _date_label(node, label, source)
+                from . import walk as _W
+                if _W.GOAL_READ and label and side and role in SIDE_LABELLED and source in ("value", "child_text") \
+                        and side.casefold().rstrip(": ") not in label.casefold():
+                    label, source = f"{side.rstrip(': ')}: {label}", source + "+side"
+                if not label and side and _goal_read() and role in SIDE_LABELLED:
+                    v = node.get("value")                # an untitled switch: its row's label, and its state
+                    label = side.rstrip(": ") + (f": {'on' if v else 'off'}" if isinstance(v, (bool, int)) else "")
+                    source = "side"
                 if not label:
                     stats["unlabeled"] += 1
                 else:
@@ -402,19 +518,36 @@ def element_candidates(window: dict | None, app_name: str, max_elements: int = 1
                     else:
                         rec = {"label": label, "role": role, "source": source, "node": node,
                                "duplicates": 0, "truncated": truncated, "order": len(found),
-                               "in_web": bool(node.get("in_web"))}
+                               "in_web": bool(node.get("in_web")), "open_item": open_item}
                         index[key] = rec
                         found.append(rec)
         if node.get("offscreen"):
             continue
         r = node.get("role") or ""
-        for c in reversed(node.get("children") or ()):
-            stack.append((c, r, in_row or r == "AXRow"))
+        kids = [c for c in (node.get("children") or ()) if isinstance(c, dict)]
+        sides, prev = [], ""
+        for c in kids:
+            sides.append(prev)
+            if c.get("role") == "AXStaticText" and not c.get("unread"):
+                v = c.get("value") or c.get("title") or c.get("description")
+                prev = T.clean(v) if isinstance(v, str) and len(T.clean(v)) <= 40 else ""
+            elif role_name(c, r) is not None:
+                prev = ""
+        if _goal_read():
+            _date_rows(kids, sides)
+        for c, sd in reversed(list(zip(kids, sides))):
+            stack.append((c, r, in_row or r == "AXRow", sd, wf))
 
-    if len(found) > max_elements:
-        stats["dropped_by_cap"] = len(found) - max_elements
-        keep = sorted(found, key=lambda e: (_priority(e["role"], e["in_web"]), e["order"]))
-        found = sorted(keep[:max_elements], key=lambda e: e["order"])
+    menu = [e for e in found if e["open_item"]]          # an open menu's items do not count against the cap
+    rest = [e for e in found if not e["open_item"]]
+    if len(rest) > max_elements:
+        stats["dropped_by_cap"] = len(rest) - max_elements
+        keep = sorted(rest, key=lambda e: (_priority(e["role"], e["in_web"]), e["order"]))
+        rest = keep[:max_elements]
+    if len(menu) > MAX_OPEN_MENU_ITEMS:
+        stats["dropped_by_cap"] += len(menu) - MAX_OPEN_MENU_ITEMS
+        menu = menu[:MAX_OPEN_MENU_ITEMS]
+    found = sorted(rest + menu, key=lambda e: e["order"])
 
     cands, extras = [], {}
     for e in found:

@@ -1,0 +1,8 @@
+# What goes inside OpenDive.app: requirements.txt without the test tools, plus the optional hand-off
+# client. lock.sh pins it (with every dependency) into requirements-app.txt, which build.sh installs.
+-r ../../requirements.txt
+anthropic>=2.21
+certifi
+pyobjc-framework-AVFoundation   # microphone permission status + request in the first-start window
+boto3                           # Amazon Bedrock as the reasoning model (fastcu.agent.openai_bedrock, goal teacher)
+parakeet-mlx                    # Parakeet as the speech-to-text option (Settings › Models; fastcu.live.parakeet)

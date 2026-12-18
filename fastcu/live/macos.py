@@ -391,6 +391,23 @@ class MacOps:
             post(Q, ev, "mouse" if kind == Q.kCGEventLeftMouseDown else None, loc=(float(x), float(y)))
             time.sleep(0.02)
 
+    def screen_size(self) -> tuple[float, float]:
+        Q = self._quartz()
+        b = Q.CGDisplayBounds(Q.CGMainDisplayID())
+        return float(b.size.width), float(b.size.height)
+
+    def set_window_frame(self, win, pos=None, size=None) -> int | str:
+        """Move and/or resize a window through its AXPosition / AXSize (top-left origin, points)."""
+        why = screen_off()
+        if why:
+            raise ScreenLocked("move a window", why)
+        Q, AS, err = self._quartz(), self.AS, 0
+        if size is not None:
+            err = self.ax.set_attr(win, "AXSize", AS.AXValueCreate(AS.kAXValueCGSizeType, Q.CGSize(*size))) or err
+        if pos is not None:
+            err = self.ax.set_attr(win, "AXPosition", AS.AXValueCreate(AS.kAXValueCGPointType, Q.CGPoint(*pos))) or err
+        return err
+
     def key(self, combo: str) -> None:
         code, flags = parse_combo(combo)
         Q = self._quartz()
@@ -502,6 +519,28 @@ class MacOps:
         if flags:
             Q.CGEventSetFlags(ev, flags)
         post(Q, ev)
+
+    def scroll_by(self, x: float | None, y: float | None, direction: str, points: float, steps: int = 10) -> None:
+        """Scroll about `points` up / down / left / right as `steps` small pixel-unit wheel events (a trackpad
+        swipe), after moving the pointer to (x, y) if given. Line units moved Safari, Chrome and Finder lists by
+        a few lines only (scroll-v1 12-17: "scroll down" left the article title on screen)."""
+        Q = self._quartz()
+        if x is not None and y is not None:
+            self.mouse_move(x, y)
+            time.sleep(0.02)
+        sign = {"up": 1, "down": -1, "left": 1, "right": -1}.get(direction)
+        if sign is None:
+            raise ValueError(f"no scroll direction {direction!r}")
+        n = max(1, int(steps))
+        each = max(1, int(round(abs(points) / n)))
+        unit = getattr(Q, "kCGScrollEventUnitPixel", 0)
+        for _i in range(n):
+            if direction in ("up", "down"):
+                ev = Q.CGEventCreateScrollWheelEvent(None, unit, 1, sign * each)
+            else:
+                ev = Q.CGEventCreateScrollWheelEvent(None, unit, 2, 0, sign * each)
+            post(Q, ev)
+            time.sleep(0.012)
 
     def screenshot(self) -> Shot:
         """The main display as PNG at its size in points, fitted to the model's image limits (fit_size).

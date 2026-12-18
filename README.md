@@ -1,5 +1,3 @@
-<p align="center"><img src="assets/icon/opendive-icon-256.png" width="128" alt="OpenDive icon: a cream bird diving, on charcoal"></p>
-
 <h1 align="center">OpenDive</h1>
 
 <p align="center"><b>Talk to your Mac. It acts while you're still talking.</b><br>
@@ -37,7 +35,7 @@ your voice ──► Earlybird ──► Kinglet ──► your Mac
 - **[Earlybird](https://huggingface.co/sahilmahendrakar/Earlybird-29M)** is a 29M-parameter
   streaming speech recognizer that writes each word as it's being said
   ([paper](https://arxiv.org/abs/2611.14421)).
-- **Kinglet** reads the screen and picks the action. It is two post-trained models: a 23M model
+- **[Kinglet](https://huggingface.co/sahilmahendrakar/Kinglet-2B)** reads the screen and picks the action. It is two post-trained models: a 23M model
   that decides *when* there is enough to act on, and a 2B model that decides *which* action.
   On 356 commands over screens it never trained on, it got 87% right end to end.
 
@@ -46,7 +44,11 @@ model; it is off by default.
 
 ## Get started
 
-You need an Apple Silicon Mac and Python 3.11 or newer.
+**[Download OpenDive](https://github.com/sahilmahendrakar/opendive/releases/latest)** (also at
+[tryopendive.com](https://tryopendive.com)). It needs an Apple Silicon Mac with macOS 14 or later;
+16 GB of memory is recommended (it uses about 6 GB).
+
+Or run it from source, with Python 3.11 or newer:
 
 ```bash
 git clone https://github.com/sahilmahendrakar/opendive && cd opendive
@@ -54,10 +56,10 @@ uv venv --python 3.12 && uv pip install -r requirements.txt
 .venv/bin/python -m opendive
 ```
 
-> **The Kinglet weights are not public yet.** They are coming with our write-up on how we
-> post-trained them. Star or watch the repo to hear when they land.
+To build **OpenDive.app** yourself (its own Python inside, signed and notarized for release),
+run `packaging/macos/build.sh`; see [packaging/macos](packaging/macos/README.md).
 
-Earlybird and the base models download on first start. macOS will ask for **Microphone**,
+Earlybird, Kinglet and the base models (about 4 GB) download on first start. macOS will ask for **Microphone**,
 **Accessibility** and **Screen Recording** access.
 
 | Key | |
@@ -70,7 +72,7 @@ Earlybird and the base models download on first start. macOS will ask for **Micr
 ## Status
 
 A research preview, tested on an M4 Pro with macOS 26. Works best with Spotify, Finder, Notes,
-Calendar, System Settings and the browser. A write-up on how we post-trained Kinglet is coming soon.
+Calendar, System Settings and the browser. How it was built: [OpenDive](https://sahilmahendrakar.com/writings/opendive).
 
 ## License
 

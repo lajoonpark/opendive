@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, replace
 
@@ -41,6 +42,7 @@ DEFAULT_OFFSET = "results/pilot-v1-rl/dev/pv1-bienc-fw3.threshold-u1.json"
 _PAIR = _pairs.pair()                                       # the live model pair (fastcu/live/pairs.py)
 WHENBIG_SMALL = _PAIR["small_ckpt"]                         # gate + shortlist of the whenbig policy
 WHENBIG_BIG = _PAIR["adapter"]                              # d1-2b adapter trained to answer @not_yet
+GOAL_ADAPTER = "runs/goal-r2"                               # goal-mode steps (round 2, 12-17); one-step keeps WHENBIG_BIG
 WHENBIG_SMALL_S3 = _PAIR["small_s3"]
 WHENBIG_BIG_S3 = _PAIR["adapter_s3"]
 MERGED_WEIGHTS = "merged_weights.safetensors"
@@ -112,8 +114,35 @@ class BiencWhen:
         ids = [c.id for c in context.candidates]
         row = row_from_scores(scores, ids)
         order = sorted(range(len(ids)), key=lambda i: (-scores[ids[i]], i))
-        row["shortlist"] = [ids[i] for i in order[:self.k]]
+        row["shortlist"] = pin_system([ids[i] for i in order[:self.k]], context, pending)
         return row
+
+
+# Built-in system actions the 2B must always see when the words name them plainly (owner, 12-18: "make messages
+# full screen" and "maximize my terminal" missed: full screen was not in the shortlist). Only adds to the
+# shortlist; the gate and the 2B decide as before (earliness unchanged).
+PIN_RULES = (
+    (re.compile(r"\bfull ?screen\b|\bmaximi[sz]"), "full_screen"),
+    (re.compile(r"\b(clear|clean|tidy)\b(\s+\w+){0,2}\s+desktop\b|\bshow\b(\s+\w+){0,2}\s+desktop\b|"
+                r"\bhide (everything|all)\b"), "show_desktop"),
+    (re.compile(r"\bminimi[sz]"), "minimize_window"),
+    (re.compile(r"\bscroll(ing)? (down|up)\b"), None),
+)
+
+
+def pin_system(shortlist: list[str], context, pending: str) -> list[str]:
+    said = (pending or "").lower()
+    out = list(shortlist)
+    for rx, slug in PIN_RULES:
+        if not rx.search(said):
+            continue
+        for c in context.candidates:
+            if c.kind != "system" or not c.id.startswith("sys:"):
+                continue
+            s = c.id.split(":", 1)[1].rsplit("-", 1)[0]
+            if (s == slug or (slug is None and s.startswith("scroll_"))) and c.id not in out:
+                out.append(c.id)
+    return out
 
 
 # ---------------------------------------------------------------- big: d1-2b + adapter (or merged)
@@ -158,6 +187,42 @@ class D1Which:
             raise
         self.load_s = time.perf_counter() - t
         return self
+
+    def add_adapter(self, name: str, path: str) -> "D1Which":
+        """A second LoRA adapter on the same loaded base (no second copy of the 2B): e.g. the goal-mode round
+        for the steps of a multi-step task, while the one-step adapter ("default") keeps every first action.
+        Same LoRA shape as the default (both trained from v3a). Switch with use_adapter(name)."""
+        self.load()
+        if self.merged:
+            raise BrainError("a merged 2B folder can't take a second adapter; use the adapter folder")
+        from peft import inject_adapter_in_model, set_peft_model_state_dict
+        from safetensors.torch import load_file
+        from ..posttrain.model import ADAPTER_CONFIG, ADAPTER_WEIGHTS, adapter_dir, lora_config
+        folder = adapter_dir(path)
+        with open(os.path.join(folder, ADAPTER_CONFIG)) as f:
+            lc = json.load(f)
+        model = self.picker.model
+        inject_adapter_in_model(lora_config(lc["r"], lc["alpha"], lc["dropout"], lc["target_modules"]), model,
+                                adapter_name=name)
+        res = set_peft_model_state_dict(model, load_file(os.path.join(folder, ADAPTER_WEIGHTS)), adapter_name=name)
+        if list(getattr(res, "unexpected_keys", []) or []):
+            raise BrainError(f"{folder}: adapter tensors match no module")
+        model.to(self.picker.device).eval()
+        self.use_adapter("default")
+        self.adapters = {**getattr(self, "adapters", {}), name: folder}
+        return self
+
+    def use_adapter(self, name: str) -> str:
+        """Make `name` the active LoRA adapter ("default" = the one-step adapter). Returns the one before."""
+        from peft.tuners.lora import LoraLayer
+        before = getattr(self, "active", "default")
+        for m in self.picker.model.modules():
+            if isinstance(m, LoraLayer):
+                m.set_adapter(name)
+                for p in m.parameters():
+                    p.requires_grad_(False)
+        self.active = name
+        return before
 
     def score(self, context: Context, pending: str, shortlist: list[str] | None) -> dict:
         self.load()

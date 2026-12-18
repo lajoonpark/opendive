@@ -29,7 +29,7 @@ EVENTS (field "type"; every event also has "v" and "t" = seconds since the engin
   confirm_result id, answer ("yes" | "no")
   result         action (or null), status (RESULTS), label, why (a few words), reason (full), ms
   handoff        text, connected (true: the online agent takes it; false: nothing is sent), and optionally
-                 route ("local" | "online") and note (local: "Needs the online agent. Local only is on.")
+                 route ("local" | "online") and note (local: "This needs an online model. Turn on hand-off in Settings.")
   handoff_mode   mode ("local" | "online"), available (bool: online could be switched on now), label (the
                  online model, "claude-opus-5-5 · Anthropic API"), why (what is missing when not available)
   agent          the online agent of a hand-off: phase ("start" | "plan" | "end"), label, mode ("show" | "act"),
@@ -58,7 +58,9 @@ COMMANDS (field "cmd"; every command also has "v"):
   layout         width, height,  the HUD's size in points and its rounded shapes [x, y, w, h, radius] from the
                  surfaces,       top left (for the Mac shell: it fits its panel and masks the material to the
                  visible         shapes; the engine ignores it). visible (bool, optional): false = the HUD shows
-                                 nothing now (not listening): the shell takes its panel off the screen
+                                 nothing now (not listening): the shell takes its panel off the screen.
+                                 fading (bool, optional): true = the page has started fading out (the shell
+                                 fades its panel, material and window shadow with it, then takes it off)
   focus          on (bool)       the HUD's text field got / lost the keyboard focus (for the Mac shell: its
                                  panel may be the key window only while the field or a card needs it; the
                                  engine ignores it)
@@ -135,7 +137,7 @@ COMMANDS: dict[str, dict[str, tuple]] = {
     "handoff_mode": {"mode": (str,)},
 }
 
-CMD_OPTIONAL: dict[str, dict[str, tuple]] = {"layout": {"surfaces": (list,), "visible": (bool,)}}
+CMD_OPTIONAL: dict[str, dict[str, tuple]] = {"layout": {"surfaces": (list,), "visible": (bool,), "fading": (bool,)}}
 
 _ENUMS = {("state", "state"): STATES, ("mode", "mode"): MODES, ("hello", "mode"): MODES,
           ("action", "mode"): MODES, ("result", "status"): RESULTS, ("typing", "phase"): TYPING_PHASES,

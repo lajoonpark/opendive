@@ -16,12 +16,16 @@ from __future__ import annotations
 import importlib.util
 import os
 
-from ..settings import ANTHROPIC, BEDROCK, OPENAI_BEDROCK
+from .. import keychain as K
+from ..settings import ANTHROPIC, BEDROCK, CHATGPT, OPENAI, OPENAI_BEDROCK
 
 AWS_PROVIDERS = (BEDROCK, OPENAI_BEDROCK)
 INSTALL = {ANTHROPIC: "pip install -e '.[agent]'", BEDROCK: "pip install -e '.[bedrock]'",
-           OPENAI_BEDROCK: "pip install -e '.[openai-bedrock]'"}
-NEEDS = {ANTHROPIC: ("anthropic",), BEDROCK: ("anthropic", "botocore"), OPENAI_BEDROCK: ("boto3",)}
+           OPENAI_BEDROCK: "pip install -e '.[openai-bedrock]'", OPENAI: "", CHATGPT: ""}
+NEEDS = {ANTHROPIC: ("anthropic",), BEDROCK: ("anthropic", "botocore"), OPENAI_BEDROCK: ("boto3",),
+         OPENAI: (), CHATGPT: ()}             # OpenAI's own API: the standard library only (openai_responses.py)
+WHERE = {ANTHROPIC: "Anthropic API", BEDROCK: "Amazon Bedrock", OPENAI_BEDROCK: "Amazon Bedrock",
+         OPENAI: "OpenAI API", CHATGPT: "ChatGPT plan"}
 KEY_VARS = ("ANTHROPIC_API_KEY",)
 AWS_VARS = ("AWS_ACCESS_KEY_ID", "AWS_PROFILE", "AWS_BEARER_TOKEN_BEDROCK", "AWS_WEB_IDENTITY_TOKEN_FILE",
             "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI")
@@ -48,12 +52,23 @@ def credentials(values: dict, env, home: str | None = None) -> tuple[bool, str]:
         home = home or os.path.expanduser("~")
         files = [os.path.join(home, ".aws", f) for f in ("credentials", "config")]
         if not (any(env.get(v) for v in AWS_VARS) or any(os.path.exists(f) for f in files)):
-            return False, "no AWS credentials found (aws configure / aws sso login, or AWS_PROFILE)"
+            return False, "no AWS credentials found, or the sign-in expired (aws login / aws sso login / aws configure, or AWS_PROFILE)"
         if not region(values, env):
             return False, "no AWS region (set handoff.aws_region or AWS_REGION)"
         return True, ""
-    if not any(env.get(v) for v in KEY_VARS):
-        return False, "ANTHROPIC_API_KEY is not set"
+    if values.get("handoff.provider") == OPENAI:
+        if not K.key(K.OPENAI_KEY, env)[0]:
+            return False, "no OpenAI API key (add one in Settings, or set OPENAI_API_KEY)"
+        return True, ""
+    if values.get("handoff.provider") == CHATGPT:
+        st = K.chatgpt_session()
+        if not st or not st.get("refresh_token"):
+            return False, "not signed in to ChatGPT (Settings > Models > Sign in with ChatGPT)"
+        if not st.get("plan"):
+            return False, "this ChatGPT sign-in does not allow plan usage for apps"
+        return True, ""
+    if not K.key(K.ANTHROPIC_KEY, env)[0]:
+        return False, "no Anthropic API key (add one in Settings, or set ANTHROPIC_API_KEY)"
     return True, ""
 
 
@@ -61,7 +76,7 @@ def package(values: dict) -> tuple[bool, str]:
     provider = values.get("handoff.provider", ANTHROPIC)
     missing = [m for m in NEEDS.get(provider, NEEDS[ANTHROPIC]) if not _have(m)]
     if missing:
-        return False, f"the {' and '.join(missing)} package is not installed ({INSTALL[provider]})"
+        return False, f"the {' and '.join(missing)} package is not installed ({INSTALL.get(provider, '')})"
     return True, ""
 
 
@@ -83,8 +98,8 @@ def model_id(values: dict) -> str:
 
 
 def label(values: dict) -> str:
-    """What the HUD shows: "claude-opus-5-5 · Anthropic API" / "... · Amazon Bedrock"."""
-    where = "Amazon Bedrock" if values.get("handoff.provider") in AWS_PROVIDERS else "Anthropic API"
+    """What the HUD shows: "claude-opus-5-5 · Anthropic API" / "... · Amazon Bedrock" / "... · ChatGPT plan"."""
+    where = WHERE.get(values.get("handoff.provider"), "Anthropic API")
     return f"{values.get('handoff.model')} · {where}"
 
 
@@ -94,13 +109,22 @@ def make_client(values: dict, env=None):
     ok, why = availability(values, env)
     if not ok:
         raise AgentUnavailable(why)
-    if values.get("handoff.provider") == OPENAI_BEDROCK:
+    provider = values.get("handoff.provider")
+    if provider == OPENAI_BEDROCK:
         from .openai_bedrock import ConverseClient
         return ConverseClient.connect(region(values, env))
+    if provider == OPENAI:
+        from .openai_responses import ResponsesClient
+        return ResponsesClient(lambda: K.key(K.OPENAI_KEY, env)[0] or "")
+    if provider == CHATGPT:
+        from .chatgpt_auth import access_token
+        from .openai_responses import ResponsesClient
+        return ResponsesClient(access_token, plan=True)
     import anthropic
-    if values.get("handoff.provider") == BEDROCK:
+    if provider == BEDROCK:
         return anthropic.AnthropicBedrockMantle(aws_region=region(values, env))
-    return anthropic.Anthropic()
+    value, where = K.key(K.ANTHROPIC_KEY, env)
+    return anthropic.Anthropic() if where == "env" else anthropic.Anthropic(api_key=value)
 
 
 def describe_error(e: Exception, model: str = "") -> str:
@@ -125,6 +149,13 @@ def describe_error(e: Exception, model: str = "") -> str:
     aws = _describe_aws(e, model)
     if aws:
         return aws
+    from .openai_responses import describe as describe_openai
+    from .chatgpt_auth import SignInError
+    if isinstance(e, SignInError):
+        return str(e)
+    oa = describe_openai(e)
+    if oa:
+        return oa
     status = getattr(e, "status_code", None)
     if status is not None:
         return f"the provider answered {status}: {str(getattr(e, 'message', e))[:160]}"
@@ -135,7 +166,7 @@ AWS_ERRORS = {
     "AccessDeniedException": "AWS refused access to the model {model!r} (IAM permissions or model access / "
                              "AWS Marketplace subscription in the Bedrock console)",
     "UnrecognizedClientException": "the AWS credentials were refused",
-    "ExpiredTokenException": "the AWS credentials have expired (aws sso login)",
+    "ExpiredTokenException": "the AWS sign-in has expired (aws login or aws sso login)",
     "ResourceNotFoundException": "the model {model!r} was not found in this AWS region",
     "ThrottlingException": "rate limited by Bedrock; try again later",
     "ServiceQuotaExceededException": "a Bedrock quota was exceeded; try again later",

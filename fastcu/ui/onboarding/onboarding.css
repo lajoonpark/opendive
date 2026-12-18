@@ -1,0 +1,107 @@
+/* OpenDive's first-run onboarding (fastcu/ui/mac_onboarding.py): four short steps in a 600 x 400 window.
+   Welcome, Try it (the hold keys light up, the words come in live, the command really runs), Where it lives,
+   Add your contacts (Import Contacts).
+   Flat surfaces like Settings; the brand's charcoal for keys that are down, the HUD's blue for the voice. */
+:root {
+  --bg: #f2f2f2; --ink: #1d1d1f; --muted: #6e6e73; --faint: #b0b0b5; --line: rgba(0,0,0,.1);
+  --card: #fff; --bar: #e6e6e8; --menu: #fff; --bird-on: rgba(0,0,0,.1); --key: #fff; --key-on: #1c1c1e; --key-on-ink: #f6f1e7; --blue: #0a7aff; --green: #248a3d;
+  --btn: #1d1d1f; --btn-ink: #fff; --btn-off: #c7c7cc; --dot: #c7c7cc;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1f1f1f; --ink: #f5f5f7; --muted: #a1a1a6; --faint: #6e6e73; --line: rgba(255,255,255,.12);
+    --card: #2c2c2e; --bar: #2a2a2c; --menu: #3a3a3c; --bird-on: rgba(255,255,255,.16); --key: #3a3a3c; --key-on: #f6f1e7; --key-on-ink: #1c1c1e; --blue: #74b8ff; --green: #32d74b;
+    --btn: #f5f5f7; --btn-ink: #1d1d1f; --btn-off: #48484a; --dot: #48484a;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); overflow: hidden;
+  font: 14px/1.4 -apple-system, "SF Pro Text", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none; user-select: none; cursor: default; }
+main { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; }
+.step { flex: 1; width: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 36px 48px 64px; text-align: center; }
+.step.enter { animation: in .28s ease-out; }
+@keyframes in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+h1 { font-size: 22px; font-weight: 600; letter-spacing: -.015em; margin: 0 0 6px; }
+.sub { font-size: 14px; color: var(--muted); margin: 0; max-width: 420px; }
+.eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--muted); margin: 0 0 18px; text-transform: none; }
+kbd.wide { width: 150px; font-size: 17px; padding-bottom: 12px; }
+.icon { width: 96px; height: 96px; margin-bottom: 22px; border-radius: 22px; }
+
+/* Try it */
+.keys { display: flex; gap: 10px; margin-bottom: 24px; }
+.k { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.k span { font-size: 11px; color: var(--muted); }
+kbd { font: 400 26px -apple-system, "SF Pro Text", sans-serif; color: var(--ink); background: var(--key);
+  border-radius: 12px; width: 72px; height: 66px; display: flex; align-items: flex-end; padding: 0 0 10px 12px;
+  box-shadow: 0 2px 0 rgba(0,0,0,.18), 0 0 0 .5px rgba(0,0,0,.14); transition: all .08s ease-out; }
+kbd.on { background: var(--key-on); color: var(--key-on-ink); transform: translateY(1px);
+  box-shadow: 0 1px 0 rgba(0,0,0,.4), 0 0 0 4px rgba(10,122,255,.25); }
+.live { margin-top: 22px; width: 440px; height: 44px; border-radius: 22px; background: var(--card);
+  box-shadow: 0 0 0 .5px var(--line), 0 4px 14px rgba(0,0,0,.06); display: flex; align-items: center;
+  padding: 0 18px; gap: 12px; text-align: left; transition: opacity .2s; }
+.live.idle { opacity: .55; }
+.bars { display: flex; gap: 3px; align-items: center; height: 18px; flex: none; }
+.bars i { width: 3px; height: 4px; border-radius: 2px; background: var(--faint); display: block; }
+.live.on .bars i { background: var(--blue); animation: bar .9s ease-in-out infinite; }
+.live.on .bars i:nth-child(2) { animation-delay: -.6s; } .live.on .bars i:nth-child(3) { animation-delay: -.3s; }
+.live.on .bars i:nth-child(4) { animation-delay: -.75s; } .live.on .bars i:nth-child(5) { animation-delay: -.15s; }
+@keyframes bar { 0%, 100% { height: 4px; } 50% { height: 17px; } }
+.said { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; flex: 1; }
+.said bdi { direction: ltr; unicode-bidi: isolate; }
+.said.hint { color: var(--faint); }
+.live.ok { box-shadow: 0 0 0 1px var(--green), 0 4px 14px rgba(0,0,0,.06); }
+.check { color: var(--green); font-size: 16px; flex: none; }
+
+/* Where it lives */
+.menubar { width: 420px; margin-bottom: 24px; text-align: left; }
+.strip { height: 26px; display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 0 12px;
+  border-radius: 8px; background: var(--bar); box-shadow: 0 0 0 .5px var(--line); font-size: 12px; color: var(--muted); }
+.strip .wifi { width: 15px; height: 12px; color: var(--ink); }
+.strip .bird { width: 22px; height: 18px; border-radius: 4px; display: flex; align-items: center; justify-content: center;
+  background: var(--bird-on); }
+.strip .bird img { width: 15px; height: 15px; }
+@media (prefers-color-scheme: dark) { .strip .bird img { filter: invert(1); } .icon { box-shadow: 0 0 0 .5px rgba(255,255,255,.14); } }
+/* the open menu: its own panel, lighter than the bar and the page, as macOS draws it */
+.menu { margin: 4px 58px 0 auto; width: 230px; padding: 5px 0; font-size: 13px; border-radius: 8px;
+  background: var(--menu); box-shadow: 0 0 0 .5px var(--line), 0 8px 24px rgba(0,0,0,.14); }
+.menu div { display: flex; justify-content: space-between; padding: 3px 10px; border-radius: 4px; }
+.menu div span { color: var(--muted); }
+.menu hr { border: 0; border-top: .5px solid var(--line); margin: 4px 10px; }
+
+/* the listen step: how to stop (owner 12-18) */
+.stop { margin: 16px 0 0; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+kbd.mini { font-size: 11px; width: auto; min-width: 30px; height: 22px; padding: 0 6px; border-radius: 5px;
+  display: inline-flex; align-items: center; justify-content: center; }
+.stop kbd.mini:last-of-type { margin-right: 6px; }
+/* Add your contacts */
+.fine { font-size: 12px; color: var(--faint); margin: 10px 0 0; }
+.btn.big { margin-top: 26px; font-size: 14px; padding: 8px 26px; }
+.pstatus { margin-top: 12px; min-height: 18px; font-size: 13px; color: var(--muted); }
+.pstatus.on { color: var(--blue); }
+.pstatus.ok { color: var(--ink); } .pstatus .check { color: var(--green); font-weight: 600; }
+.pstatus.err { color: var(--ink); } .pstatus .link { display: inline; color: var(--blue); margin-left: 6px; }
+.faces { display: flex; margin-bottom: 24px; }
+.faces i { width: 56px; height: 56px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  font: 500 22px -apple-system, "SF Pro Text", sans-serif; font-style: normal; color: var(--ink); background: var(--key);
+  box-shadow: 0 0 0 3px var(--bg), 0 2px 0 rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.14); }
+.faces i + i { margin-left: -10px; }
+.faces i:nth-child(2) { background: var(--key-on); color: var(--key-on-ink); }
+.live.err { justify-content: space-between; }
+.live.err .said { direction: ltr; color: var(--ink); }
+.live .link { flex: none; color: var(--blue); }
+
+/* footer */
+.foot { position: absolute; bottom: 18px; left: 24px; right: 24px; display: flex; align-items: center; justify-content: space-between; }
+.foot > * { flex: 1; } .foot .dots { flex: none; } .foot .right { display: flex; justify-content: flex-end; }
+.dots { display: flex; gap: 6px; } .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--dot); display: block; }
+.dots i.on { background: var(--ink); }
+.link { font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; padding: 4px 0; cursor: pointer; text-align: left; }
+.link:hover { color: var(--ink); }
+.btn { font: inherit; font-size: 13px; font-weight: 500; padding: 6px 18px; border-radius: 999px; border: 0;
+  background: var(--btn); color: var(--btn-ink); cursor: pointer; }
+.btn:disabled { background: var(--btn-off); color: #fff; cursor: default; }
+/* focus ring only after Tab (not for the step's own autofocused button), and a soft one */
+button:focus, button:focus-visible { outline: none; }
+body.kb .btn:focus-visible, body.kb .link:focus-visible { outline: 2px solid rgba(10,122,255,.45); outline-offset: 2px; }

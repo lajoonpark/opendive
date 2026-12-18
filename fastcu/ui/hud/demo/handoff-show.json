@@ -101,7 +101,7 @@
   {"v": 1, "type": "state", "t": 0.6, "state": "listening", "prev": "idle"},
   {"v": 1, "type": "command", "t": 1.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 1.1, "i": 0, "text": "clean", "revised": false},
-  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "Finder", "candidates": 66, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 1.5, "i": 1, "text": "up", "revised": false},
   {"v": 1, "type": "word", "t": 1.9, "i": 2, "text": "the", "revised": false},
   {"v": 1, "type": "word", "t": 2.3, "i": 3, "text": "screenshots", "revised": false},
@@ -126,7 +126,7 @@
   {"v": 1, "type": "state", "t": 8.266, "state": "idle", "prev": "listening"}
  ],
  "log": [
-  "  [screen] Finder: 58 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] Finder: 66 candidates (capture 170 ms, encode 190 ms)",
   "   1 clean          -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 up             -> wait  (gate)  [gate closed]  small 3 ms",
   "   3 the            -> wait  (gate)  [gate closed]  small 3 ms",

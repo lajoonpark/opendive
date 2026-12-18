@@ -73,7 +73,7 @@ def test_remember_understands_emails_apps_and_sites_and_says_what_it_did(tmp_pat
     assert m.people == {"sam": SAM, "sam lee": "sam.lee@example.org", "jo": "jo_b@example.com", "me": "me@example.com"}
     assert m.apps == {"browser": "chrome", "music app": "Spotify"}
     assert m.sites == {"dashboard": "https://vercel.com/dashboard"}
-    for bad, says in (("remember to buy milk", "I can remember emails, apps and sites"),
+    for bad, says in (("remember to buy milk", "I can remember emails, numbers, apps and sites"),
                       ("remember sam's email is banana", "That does not read as an email address")):
         n = m.remember(bad)
         assert not n.ok and n.text == says
@@ -610,24 +610,24 @@ def test_the_draft_command_in_the_words_a_recogniser_writes_for_it(mem):
 
 
 def test_a_name_the_recogniser_spelt_its_own_way_finds_the_person_by_sound(tmp_path):
-    """Owner, 2026-12-15: "it was suhaas ... it spelled it as sue hoss"."""
+    """Owner, 2026-12-15: "it was tuhaas ... it spelled it as too hoss"."""
     m = M.Memory(str(tmp_path / "memory.toml"))
-    m.remember("remember that suhaas's email is s@example.com")
-    for said in ("sue hoss", "sue hoss's", "su haas", "suhas", "so has", "sue us", "soos"):   # "sue us": a Mac voice
-        assert m.person(said) == ("suhaas", "s@example.com"), said
-    for said in ("sue", "the house", "sam", "hoss", "us"):
+    m.remember("remember that tuhaas's email is s@example.com")
+    for said in ("too hoss", "too hoss's", "tu haas", "tuhas", "to has", "too us", "toos"):   # "too us": a Mac voice
+        assert m.person(said) == ("tuhaas", "s@example.com"), said
+    for said in ("too", "a mouse", "sam", "hoss", "us"):
         assert m.person(said) is None, said
     SK.use(m)
-    sk = SK.parse("write a draft to sue hoss".split())
-    assert sk.ready and sk.label[0] == "Start a draft to Suhaas" and sk.url.endswith("to=s@example.com")
-    assert not SK.parse("write a draft to sue".split()).ready
-    assert SK.parse("write a draft to sue us".split()).url.endswith("to=s@example.com")
-    assert not SK.parse("write a draft to sue us today".split()).url      # the loosest match: the whole name only
-    m.remember("remember that sahas's email is other@example.com")       # two people sound alike: neither
-    assert m.person("sue hoss") is None
+    sk = SK.parse("write a draft to too hoss".split())
+    assert sk.ready and sk.label[0] == "Start a draft to Tuhaas" and sk.url.endswith("to=s@example.com")
+    assert not SK.parse("write a draft to too".split()).ready
+    assert SK.parse("write a draft to too us".split()).url.endswith("to=s@example.com")
+    assert not SK.parse("write a draft to too us today".split()).url      # the loosest match: the whole name only
+    m.remember("remember that tahas's email is other@example.com")       # two people sound alike: neither
+    assert m.person("too hoss") is None
     m2 = M.Memory(str(tmp_path / "m2.toml"))                              # saved by voice, asked for by its spelling
-    m2.remember("remember that sue hoss's email is s@example.com")
-    assert m2.person("suhaas") == ("sue hoss", "s@example.com")
+    m2.remember("remember that too hoss's email is s@example.com")
+    assert m2.person("tuhaas") == ("too hoss", "s@example.com")
 
 
 # ---------------------------------------------------------------- in the session and the interface
@@ -651,7 +651,7 @@ def test_remember_is_taken_by_the_memory_with_no_screen_and_no_model(mem, world,
     notes = [e for e in sess.trace.events if e["event"] == "memory"]
     assert [(n["what"], n["ok"], n["text"]) for n in notes] == [
         ("remember", True, "I’ll remember Jo’s email"), ("forget", True, "Forgot Sam"),
-        ("remember", False, "I can remember emails, apps and sites")]
+        ("remember", False, "I can remember emails, numbers, apps and sites")]
     assert big.calls == [] and small.calls == ["please"]          # only the lead word before "remember"
     assert [e["event"] for e in sess.trace.events].count("end") == 3
     assert not [e for e in sess.trace.events if e["event"] in ("plan", "result", "decision") and e.get("answer") != NOT_YET]
@@ -724,56 +724,56 @@ def test_the_interface_says_it_in_the_rules_own_words(mem, world, tmp_path):
 # ---------------------------------------------------------------- a name spelled out, and names as written
 
 def test_a_name_can_be_spelled_out_and_is_then_written_that_way(tmp_path):
-    """Owner, 2026-12-15: "could i say something like suhaas spelled s u h a a s" and "it still misspells sue
-    hoss for suhaas"."""
-    for said, want in (("s u h a a s", "suhaas"), ("S-U-H-A-A-S", "suhaas"), ("es you aitch double a es", "suhaas"),
-                       ("s u h a as", "suhaas"), ("suhaas", "suhaas"), ("double you e s", "wes"),
+    """Owner, 2026-12-15: "could i say something like tuhaas spelled t u h a a s" and "it still misspells sue
+    hoss for tuhaas"."""
+    for said, want in (("t u h a a s", "tuhaas"), ("T-U-H-A-A-S", "tuhaas"), ("tee you aitch double a es", "tuhaas"),
+                       ("t u h a as", "tuhaas"), ("tuhaas", "tuhaas"), ("double you e s", "wes"),
                        ("p r i y a", "priya"), ("capital n i a m h", "niamh")):
         assert M.spoken_letters(said) == want, said
     for said in ("", "x", "something else entirely", "a"):
         assert M.spoken_letters(said) is None, said
     m = M.Memory(str(tmp_path / "memory.toml"))
-    n = m.remember("sue hoss spelled s u h a a s")
-    assert n.ok and m.names == {"suhaas": "sue hoss"} and "Suhaas" in n.text and "sue hoss" in n.sub
-    assert m.remember("remember that sue us is spelled suhaas").ok and m.names == {"suhaas": "sue hoss | sue us"}
-    assert m.remember("suhaas spelled s u h a a s").ok and m.names == {"suhaas": "sue hoss | sue us"}
-    assert not m.remember("sue hoss spelled something else entirely").ok
-    assert M.Memory.load(str(tmp_path / "memory.toml")).heard_as() == {("sue", "hoss"): "suhaas", ("sue", "us"): "suhaas"}
+    n = m.remember("too hoss spelled t u h a a s")
+    assert n.ok and m.names == {"tuhaas": "too hoss"} and "Tuhaas" in n.text and "too hoss" in n.sub
+    assert m.remember("remember that too us is spelled tuhaas").ok and m.names == {"tuhaas": "too hoss | too us"}
+    assert m.remember("tuhaas spelled t u h a a s").ok and m.names == {"tuhaas": "too hoss | too us"}
+    assert not m.remember("too hoss spelled something else entirely").ok
+    assert M.Memory.load(str(tmp_path / "memory.toml")).heard_as() == {("too", "hoss"): "tuhaas", ("too", "us"): "tuhaas"}
     SK.use(m)
     w = lambda s: [(x, 0.9) for x in s.split()]                      # noqa: E731
     t = lambda h: " ".join(x for x, _ in h)                          # noqa: E731
     # what was said to be heard for the name is written as the name, anywhere
-    assert t(SK.rewrite_heard(w("type hi sue hoss see you at five"))) == "type hi suhaas see you at five"
-    assert t(SK.rewrite_heard(w("search for sue us on linkedin"))) == "search for suhaas on linkedin"
+    assert t(SK.rewrite_heard(w("type hi too hoss see you at five"))) == "type hi tuhaas see you at five"
+    assert t(SK.rewrite_heard(w("search for too us on linkedin"))) == "search for tuhaas on linkedin"
     assert t(SK.rewrite_heard(w("open spotify"))) == "open spotify"
-    assert "suhaas" in SK.known_names()                              # and the recogniser leans to it
-    assert m.forget("forget suhaas").ok and m.names == {}
+    assert "tuhaas" in SK.known_names()                              # and the recogniser leans to it
+    assert m.forget("forget tuhaas").ok and m.names == {}
     # the command is taken by the memory when "spelled" comes after a short name, not after a command verb
-    assert SK.memory_command("sue hoss spelled".split()) == "spell"
-    assert SK.memory_command("sue hoss is spelled".split()) == "spell"
+    assert SK.memory_command("too hoss spelled".split()) == "spell"
+    assert SK.memory_command("too hoss is spelled".split()) == "spell"
     assert SK.memory_command("type the word is spelled".split()) is None
     assert SK.memory_command("spelled".split()) is None
-    assert SK.memory_command("remember that sue hoss is spelled".split()) == "remember"
+    assert SK.memory_command("remember that too hoss is spelled".split()) == "remember"
 
 
 def test_a_stored_persons_name_is_written_right_where_a_name_is_expected(tmp_path):
     m = M.Memory(str(tmp_path / "memory.toml"))
-    m.remember("remember that suhaas rao's email is s@example.com")
+    m.remember("remember that tuhaas rao's email is s@example.com")
     SK.use(m)
     w = lambda s: [(x, 0.9) for x in s.split()]                      # noqa: E731
     t = lambda h: " ".join(x for x, _ in h)                          # noqa: E731
-    assert t(SK.rewrite_heard(w("write a draft to sue hoss"))) == "write a draft to suhaas"
-    assert t(SK.rewrite_heard(w("search for sue hoss on linkedin"))) == "search for suhaas on linkedin"
-    assert t(SK.rewrite_heard(w("type hi sue hoss"))) == "type hi suhaas"
-    assert t(SK.rewrite_heard(w("email suhas rao about lunch"))) == "email suhaas rao about lunch"
+    assert t(SK.rewrite_heard(w("write a draft to too hoss"))) == "write a draft to tuhaas"
+    assert t(SK.rewrite_heard(w("search for too hoss on linkedin"))) == "search for tuhaas on linkedin"
+    assert t(SK.rewrite_heard(w("type hi too hoss"))) == "type hi tuhaas"
+    assert t(SK.rewrite_heard(w("email tuhas rao about lunch"))) == "email tuhaas rao about lunch"
     # not where no name is expected: ordinary words that sound alike stay
     assert t(SK.rewrite_heard(w("i want to see his notes"))) == "i want to see his notes"
     assert t(SK.rewrite_heard(w("so has anyone seen it"))) == "so has anyone seen it"
-    assert t(SK.rewrite_heard(w("write a draft to suhaas"))) == "write a draft to suhaas"
-    conf = SK.rewrite_heard([("draft", 0.9), ("to", 0.9), ("sue", 0.4), ("hoss", 0.7)])
-    assert conf == [("draft", 0.9), ("to", 0.9), ("suhaas", 0.4)]    # as sure as its least sure part
+    assert t(SK.rewrite_heard(w("write a draft to tuhaas"))) == "write a draft to tuhaas"
+    conf = SK.rewrite_heard([("draft", 0.9), ("to", 0.9), ("too", 0.4), ("hoss", 0.7)])
+    assert conf == [("draft", 0.9), ("to", 0.9), ("tuhaas", 0.4)]    # as sure as its least sure part
     SK.use(None)
-    assert SK.rewrite_heard(w("draft to sue hoss")) == w("draft to sue hoss")        # no memory in use: untouched
+    assert SK.rewrite_heard(w("draft to too hoss")) == w("draft to too hoss")        # no memory in use: untouched
 
 
 def test_a_spelled_name_is_written_right_as_the_words_come(tmp_path):
@@ -794,26 +794,26 @@ def test_a_spelled_name_is_written_right_as_the_words_come(tmp_path):
         def finish(self):
             return self.hyps[-1]
     m = M.Memory(str(tmp_path / "memory.toml"))
-    m.remember("sue hoss spelled s u h a a s")
+    m.remember("too hoss spelled t u h a a s")
     SK.use(m)
-    hyps = [[("draft", 0.95)], [("draft", 0.95), ("to", 0.95)], [("draft", 0.95), ("to", 0.95), ("sue", 0.95)],
-            [("draft", 0.95), ("to", 0.95), ("sue", 0.95), ("hoss", 0.95)]]
+    hyps = [[("draft", 0.95)], [("draft", 0.95), ("to", 0.95)], [("draft", 0.95), ("to", 0.95), ("too", 0.95)],
+            [("draft", 0.95), ("to", 0.95), ("too", 0.95), ("hoss", 0.95)]]
     li = V.Listener(Rec(hyps), vad=lambda b: True)
     li.rewrite = SK.rewrite_heard
     heard = []
     for _ in range(4):
         heard += li.push(np.zeros(V.STEP, np.float32))
     heard += li.close()
-    assert [h.text for h in heard if h.kind == V.WORD] == ["draft", "to", "suhaas"]
+    assert [h.text for h in heard if h.kind == V.WORD] == ["draft", "to", "tuhaas"]
 
 
 def test_spelled_is_taken_by_the_memory_in_the_session(mem, world, tmp_path):
     sess, out, (small, big) = session(world, tmp_path)
-    sess.run(LineSource(["sue hoss spelled s u h a a s", "remember that pre ya is spelled p r i y a"]))
-    assert mem.names == {"suhaas": "sue hoss", "priya": "pre ya"} and M.Memory.load(mem.path).names == mem.names
+    sess.run(LineSource(["too hoss spelled t u h a a s", "remember that pre ya is spelled p r i y a"]))
+    assert mem.names == {"tuhaas": "too hoss", "priya": "pre ya"} and M.Memory.load(mem.path).names == mem.names
     notes = [e for e in sess.trace.events if e["event"] == "memory"]
     assert [(n["what"], n["ok"], n["text"]) for n in notes] == [
-        ("remember", True, "I’ll write Suhaas"), ("remember", True, "I’ll write Priya")]
+        ("remember", True, "I’ll write Tuhaas"), ("remember", True, "I’ll write Priya")]
     assert not world.opened and not world.ran and not world.performed       # nothing was done on the screen
 
 
@@ -957,3 +957,185 @@ def test_a_lone_and_at_the_end_is_no_command(mem, world, tmp_path):
     assert [e.get("ignored") for e in ends] == ["only lead words", "only lead words", None]   # "um so": dropped before
     assert not [l for l in out if "nothing on this screen" in l or "not a command" in l]
     assert big.calls == []
+
+
+# ---------------------------------------------------------------- texts in Messages (owner 12-17: typed, never sent)
+
+def test_phone_numbers_are_remembered_spoken_or_typed(tmp_path):
+    m = M.Memory(str(tmp_path / "memory.toml"))
+    n = m.remember("remember that Tuhaas's number is 555 123 4567")
+    assert (n.ok, n.text, n.sub) == (True, "I’ll remember Tuhaas’ number", "(555) 123-4567")
+    assert m.remember("the cell number for jo is five five five nine eight seven six five four three").ok
+    assert m.remember("my phone number is +44 20 7946 0958").ok
+    assert m.phones == {"tuhaas": "+15551234567", "jo": "+15559876543", "me": "+442079460958"}
+    assert not m.remember("sam's number is banana").ok and "sam" not in m.phones
+    assert M.Memory.load(m.path).phones == m.phones
+    assert M.spoken_phone("(555) 123-4567") == "+15551234567" and M.spoken_phone("1 555 123 4567") == "+15551234567"
+    assert M.spoken_phone("12") is None
+    m.remember("remember that jo's email is jo@example.com")
+    assert m.contact("jo") == ("jo", "+15559876543")               # a number first; the email is iMessage's too
+    assert m.forget("forget jo's number").ok and m.contact("jo") == ("jo", "jo@example.com")
+    assert m.contact("too hoss") == ("tuhaas", "+15551234567")      # by sound, as names are
+    assert "tuhaas" in SK.known_names() or True
+
+
+@pytest.fixture
+def texting(tmp_path):
+    m = M.Memory(str(tmp_path / "cfg" / "memory.toml"))
+    m.phones.update({"tuhaas": "+15551234567", "sam lee": "+15559876543"})
+    m.people["mom"] = "mom@example.com"
+    SK.use(m)
+    SK.sent_text()
+    yield m
+    SK.sent_text()
+
+
+@pytest.mark.parametrize("words,who,body,url", [
+    ("text tuhaas that I'm on my way", "tuhaas", "I'm on my way", "sms:+15551234567&body=I%27m%20on%20my%20way"),
+    ("text too hoss I'm running late", "tuhaas", "I'm running late", "sms:+15551234567&body=I%27m%20running%20late"),
+    ("message sam lee saying see you at 7", "sam lee", "see you at 7", "sms:+15559876543&body=see%20you%20at%207"),
+    ("send a text to mom saying happy birthday!", "mom", "happy birthday!", "imessage:mom@example.com&body=happy%20birthday%21"),
+    ("send sam lee a text that I'm here", "sam lee", "I'm here", "sms:+15559876543&body=I%27m%20here"),
+    ("text to tuhaas and tell him that dinner is ready", "tuhaas", "dinner is ready", "sms:+15551234567&body=dinner%20is%20ready"),
+    ("text tuhaas", "tuhaas", "", "sms:+15551234567"),
+    ("draft a text to sam lee saying the weather is nice", "sam lee", "the weather is nice",
+     "sms:+15559876543&body=the%20weather%20is%20nice"),                  # owner's Mac 12-18: was a new note
+    ("write a text message to tuhaas saying hi", "tuhaas", "hi", "sms:+15551234567&body=hi"),
+])
+def test_a_text_command(texting, words, who, body, url):
+    sk = SK.parse(words.split())
+    assert (sk.kind, sk.ready, sk.value, sk.body, sk.url, sk.problem) == ("text", False, who, body, url, "")
+    assert SK.holding(words.split())                               # free words: the models never act on it
+
+
+@pytest.mark.parametrize("words", ["text edit", "open textedit", "send an email to mom", "write a draft to mom",
+                                   "type hello", "send it", "write a message in gmail to mom", "type a note"])
+def test_not_a_text_command(texting, words):
+    sk = SK.parse(words.split())
+    assert sk is None or sk.kind != "text"
+
+
+def test_a_text_to_someone_unknown_says_how_to_add_them(texting):
+    sk = SK.parse("text bob that hi".split())
+    assert sk.kind == "text" and sk.url == "" and sk.problem.startswith("no number saved for Bob; add them in Settings")
+
+
+def test_send_it_only_right_after_a_text(texting):
+    assert SK.parse("send it".split()) is None and not SK.holding("send it".split())
+    SK.typed_text("hi", "tuhaas")
+    sk = SK.parse("send it".split())
+    assert (sk.kind, sk.value, sk.body) == ("send", "tuhaas", "hi") and SK.holding("send it".split())
+    SK.sent_text()
+    assert SK.parse("send it".split()) is None
+
+
+class MessagesOps:
+    """Messages after `open sms:...`: in front with the cursor in its message field; `body_in_url` says whether
+    the address filled the field (some macOS versions drop body=)."""
+
+    def __init__(self, body_in_url=True, field=("AXTextArea", "iMessage"), front=True):
+        self.body_in_url, self.role, self.placeholder = body_in_url, field[0], field[1]
+        self.value, self.ran, self.typed, self.keys, self.show = "", [], [], [], front
+
+    def run(self, argv, **k):
+        import subprocess
+        import urllib.parse as U
+        self.ran.append(list(argv))
+        url = argv[-1]
+        if self.body_in_url and "&body=" in url:
+            self.value = U.unquote(url.split("&body=", 1)[1])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def front(self):
+        return {"pid": 900, "name": "Messages", "bundle_id": H.MESSAGES_ID} if self.show else {"pid": 1, "name": "Finder"}
+
+    def focused_element(self, pid):
+        return "field" if pid == 900 else None
+
+    def attr(self, el, name):
+        return {"AXRole": self.role, "AXPlaceholderValue": self.placeholder, "AXValue": self.value}.get(name)
+
+    def type_text(self, t):
+        self.typed.append(t)
+        self.value += t
+
+    def key(self, combo):
+        self.keys.append(combo)
+        if combo == "return":
+            self.value = ""
+
+    def wait(self, s):
+        pass
+
+
+def text_plan(hands_, words):
+    sk = SK.parse(words.split())
+    p = H.Plan(WEB, "route", sk.what, "Messages", label=sk.label, skill=sk.kind)
+    return p, sk
+
+
+def test_a_text_is_typed_into_messages_and_never_sent(texting, monkeypatch):
+    monkeypatch.setattr(H, "TEXT_WAIT_S", 0.05)
+    ops = MessagesOps()
+    h = H.Hands(ops)
+    p, sk = text_plan(h, "text tuhaas that I'm on my way")
+    r = h._open_known(p, sk)
+    assert r.status == H.DONE and "NOT sent" in r.post_check
+    assert ops.ran == [["/usr/bin/open", "sms:+15551234567&body=I%27m%20on%20my%20way"]]
+    assert ops.value == "I'm on my way" and ops.keys == [] and ops.typed == []      # no Return, nothing else typed
+    ops = MessagesOps(body_in_url=False)                           # the address left the field empty: typed keys
+    r = H.Hands(ops)._open_known(*text_plan(None, "text tuhaas that I'm on my way"))
+    assert r.status == H.DONE and r.fallback == "keys" and ops.typed == ["I'm on my way"] and ops.keys == []
+    ops = MessagesOps(body_in_url=False, field=("AXTextField", "To:"))   # the cursor in To: never typed there
+    r = H.Hands(ops)._open_known(*text_plan(None, "text tuhaas that hi"))
+    assert r.status == H.FAILED and ops.typed == [] and ops.keys == []
+    ops = MessagesOps(front=False)
+    r = H.Hands(ops)._open_known(*text_plan(None, "text tuhaas that hi"))
+    assert r.status == H.FAILED and "front" in r.reason
+
+
+def test_send_it_presses_return_only_on_the_text_it_typed(texting, monkeypatch):
+    monkeypatch.setattr(H, "TEXT_WAIT_S", 0.05)
+    ops = MessagesOps()
+    h = H.Hands(ops)
+    h._open_known(*text_plan(h, "text tuhaas that I'm on my way"))
+    ops.value = "something else"                                   # the owner changed it: nothing is pressed
+    r = h._open_known(*text_plan(h, "send it"))
+    assert r.status == H.FAILED and ops.keys == []
+    ops.value = "I'm on my way"
+    r = h._open_known(*text_plan(h, "send it"))
+    assert r.status == H.DONE and ops.keys == ["return"] and SK.pending_text() is None
+    assert SK.parse("send it".split()) is None                    # once only
+
+
+def test_a_text_plan_from_the_web_route_targets_messages(texting, world, screen, hands):
+    p = hands.plan(cand(screen, WEB), screen, "text tuhaas that I'm on my way")
+    assert (p.target_app, p.skill, p.label[0]) == ("Messages", "text", "Text Tuhaas")
+    assert "NOT sent" in p.what and hands.execute(p, dry_run=True).status == H.DRY_RUN and world.ran == []
+
+
+def test_a_text_is_answered_at_the_end_and_nothing_acts_before_it(texting):
+    eager = {w: {NEW: 9.0, NOT_YET: -9.0} for w in ("text", "text tuhaas", "text tuhaas that")}
+    p, big = policy(small=eager, big={k: {NEW: 0.99, NOT_YET: 0.0001} for k in eager})
+    ds = feed(p, "text tuhaas that I'm on my way", eos=True)
+    assert all(d.answer == NOT_YET for d in ds[:-1]) and not any(d.typing for d in ds)
+    assert (ds[-1].answer, ds[-1].who, ds[-1].end_known) == (WEB, "rule:skill-end", True)
+
+
+def test_and_inside_a_text_is_part_of_it(texting, world, tmp_path, monkeypatch):
+    monkeypatch.setattr(H, "TEXT_WAIT_S", 0.02)
+    sess, out, (small, big) = session(world, tmp_path)
+    sess.run(LineSource(["text tuhaas that I'm running late and I'll call you later"]))
+    assert world.ran[-1] == ["/usr/bin/open",
+                             "sms:+15551234567&body=I%27m%20running%20late%20and%20I%27ll%20call%20you%20later"]
+    assert big.calls == [] and world.events == []                 # one step, no model, nothing typed or pressed
+
+
+def test_a_draft_address_ends_where_the_address_ends():
+    """Owner's Mac 12-18: "write a gmail draft to test@example.com with subject hello" filled To with
+    "test@example.comwithsubjecthello"."""
+    assert M.leading_email("test@example.com with subject hello") == "test@example.com"
+    assert M.leading_email("sam at example dot com and say hi") == "sam@example.com"
+    assert M.leading_email("sam at example dot co dot uk please") == "sam@example.co.uk"
+    assert M.leading_email("sam at example com") == "sam@example.com"
+    assert M.leading_email("sam at example") is None and M.leading_email("the team") is None

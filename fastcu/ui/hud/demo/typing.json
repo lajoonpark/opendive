@@ -100,7 +100,7 @@
   {"v": 1, "type": "state", "t": 0.6, "state": "listening", "prev": "idle"},
   {"v": 1, "type": "command", "t": 1.1, "phase": "start"},
   {"v": 1, "type": "word", "t": 1.1, "i": 0, "text": "type", "revised": false},
-  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "TextEdit", "candidates": 50, "capture_ms": 360.0, "rescreen": false},
+  {"v": 1, "type": "step", "t": 1.46, "step": 0, "app": "TextEdit", "candidates": 58, "capture_ms": 360.0, "rescreen": false},
   {"v": 1, "type": "word", "t": 1.5, "i": 1, "text": "i", "revised": false},
   {"v": 1, "type": "state", "t": 1.503, "state": "thinking", "prev": "listening"},
   {"v": 1, "type": "state", "t": 1.769, "state": "listening", "prev": "thinking"},
@@ -134,7 +134,7 @@
   {"v": 1, "type": "state", "t": 7.474, "state": "idle", "prev": "listening"}
  ],
  "log": [
-  "  [screen] TextEdit: 50 candidates (capture 170 ms, encode 190 ms)",
+  "  [screen] TextEdit: 58 candidates (capture 170 ms, encode 190 ms)",
   "   1 type           -> wait  (gate)  [gate closed]  small 3 ms",
   "   2 i              -> wait  (2b:hold-text)  [gate open, 2B: route:type]  small 3 ms  big 266 ms",
   "  [typing] start: type into the focused field of TextEdit",

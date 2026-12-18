@@ -5,16 +5,20 @@
     [people]                            # a name you say -> the email address
     "siobhan" = "siobhan@example.com"
 
+    [phones]                            # a name you say -> the phone number (for texts in Messages)
+    "siobhan" = "+15551234567"
+
     [apps]                              # what you call it -> the app
     "browser" = "Google Chrome"
 
     [sites]                             # a name you say -> the address
     "gmail" = "https://mail.google.com/mail/u/1/"
 
-It is filled by saying (or typing) "remember that Siobhan's email is ...", "remember my browser is Chrome",
+It is filled by saying (or typing) "remember that Siobhan's email is ...", "remember that Siobhan's number is 555 123 4567", "remember my browser is Chrome",
 "remember that the dashboard is at vercel dot com slash dashboard"; "forget Siobhan's email" takes an entry
 out. It can also be edited by hand. It is read by the rules in fastcu.skills ("open my browser", "go to
-gmail", "write a draft to siobhan"). Nothing in it is sent anywhere: the models never see it, and it is not
+gmail", "write a draft to siobhan", "text siobhan that I'm on my way"). Settings' People pane edits the
+same tables (and can import chosen people from Contacts when the owner clicks Import). Nothing in it is sent anywhere: the models never see it, and it is not
 part of a hand-off to an online model.
 
     python -m fastcu.memory                      show the file and what is in it
@@ -29,7 +33,7 @@ import sys
 import tomllib
 from dataclasses import dataclass, field
 
-TABLES = ("people", "apps", "sites", "names")
+TABLES = ("people", "phones", "apps", "sites", "names")
 EMAIL = re.compile(r"^[a-z0-9][a-z0-9._%+-]*@[a-z0-9-]+(\.[a-z0-9-]+)+$")
 # names with their own site, so "go to gmail" works on the first day (the file's [sites] wins)
 SITES = {
@@ -53,6 +57,7 @@ SITES = {
     "hugging face": "https://huggingface.co/",
 }
 HELP = "Say “remember that Sam’s email is sam@example.com”"
+HELP_PHONE = "Say “remember that Sam’s number is 555 123 4567”"
 
 
 def default_path(env=None) -> str:
@@ -88,6 +93,70 @@ def spoken_email(s: str) -> str | None:
         w = w.replace(a, b)
     w = w.replace(" ", "")
     return w if EMAIL.match(w) else None
+
+
+ADDRESS_GOES_ON = frozenset(("dot", "at", "underscore", "dash", "hyphen", "plus"))
+
+
+def leading_email(s: str) -> str | None:
+    """The address the words START with, whatever follows: "test@example.com with subject hello" or "sam at
+    example dot com and say hi" -> the address alone (owner's Mac 12-18: the words after it were glued into
+    the To field, "test@example.comwithsubjecthello"). The shortest run of words that reads as an address and
+    is not followed by a word that goes on with it ("dot", "at", ...)."""
+    ws = s.split()
+    for k in range(1, len(ws) + 1):
+        nxt = ws[k].lower().strip(".,;!?") if k < len(ws) else None
+        if nxt in ADDRESS_GOES_ON:
+            continue
+        e = spoken_email(" ".join(ws[:k]))
+        if e is not None:
+            return e
+    return None
+
+
+DIGIT_WORDS = {"zero": "0", "oh": "0", "o": "0", "one": "1", "two": "2", "to": "2", "too": "2", "three": "3",
+               "four": "4", "for": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9"}
+
+
+def spoken_phone(s: str) -> str | None:
+    """"555 123 4567", "(555) 123-4567", "five five five one two three ..." or "+44 20 7946 0958" -> a number
+    Messages takes ("+15551234567"); None when it does not read as one. Ten digits without a country code are
+    read as a US number (+1); anything else keeps the digits as given (with its "+")."""
+    w = s.strip().lower().replace("plus ", "+ ")
+    out, plus, twice = "", False, 0
+    for t in re.findall(r"\+|[a-z]+|\d+", w):
+        if t == "+":
+            plus = plus or not out
+            continue
+        if t in ("double", "triple"):
+            twice = 2 if t == "double" else 3
+            continue
+        if t.isdigit():
+            d = t
+        elif t in DIGIT_WORDS:
+            d = DIGIT_WORDS[t]
+        elif t in ("dash", "hyphen", "space", "and"):
+            continue
+        else:
+            return None
+        out += d * twice if twice and len(d) == 1 else d
+        twice = 0
+    if not 7 <= len(out) <= 15:
+        return None
+    if plus:
+        return "+" + out
+    if len(out) == 10:
+        return "+1" + out
+    if len(out) == 11 and out[0] == "1":
+        return "+" + out
+    return out
+
+
+def show_phone(n: str) -> str:
+    """"+15551234567" -> "(555) 123-4567"; other numbers as they are."""
+    if re.fullmatch(r"\+1\d{10}", n or ""):
+        return f"({n[2:5]}) {n[5:8]}-{n[8:]}"
+    return n
 
 
 def _squash(k: str) -> str:
@@ -222,6 +291,7 @@ class Note:
 class Memory:
     path: str | None = None                 # None: kept in this process only (tests)
     people: dict = field(default_factory=dict)
+    phones: dict = field(default_factory=dict)   # a name you say -> the phone number (texts in Messages)
     apps: dict = field(default_factory=dict)
     sites: dict = field(default_factory=dict)
     names: dict = field(default_factory=dict)   # how a name is written -> what the recogniser hears ("a | b")
@@ -251,7 +321,8 @@ class Memory:
             return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
         out = ["# OpenDive's memory (fastcu.memory). It stays on this Mac. Edit it freely.",
                "# Say \"remember that Sam's email is sam@example.com\" or \"forget Sam's email\"."]
-        for t, about in (("people", "a name you say -> the email address"), ("apps", "what you call it -> the app"),
+        for t, about in (("people", "a name you say -> the email address"),
+                         ("phones", "a name you say -> the phone number"), ("apps", "what you call it -> the app"),
                          ("sites", "a name you say -> the address"),
                          ("names", "how a name is written -> what is heard for it (\"a | b\"); say \"shiv on "
                                    "spelled S I O B H A N\"")):
@@ -278,20 +349,38 @@ class Memory:
         ("tesperson"); then the same consonant sounds ("shiv on" for "siobhan"); last the same shape of
         consonants and vowels ("shiv"; not with `loose` off, which the draft rule passes while other words
         follow the name). Each step counts only when exactly one stored person fits."""
+        k = self._match(name, self.people, loose)
+        return (k, self.people[k]) if k is not None else None
+
+    def contact(self, name: str, loose: bool = True) -> tuple[str, str] | None:
+        """(stored name, where a text goes) for a name as said or heard, matched as `person` does over everyone
+        with a phone number or an email: the phone number when there is one, else the email (iMessage)."""
+        pool = {**self.people, **self.phones}
+        k = self._match(name, pool, loose)
+        if k is None:
+            return None
+        return k, self.phones.get(k) or self.people[k]
+
+    def everyone(self) -> list[str]:
+        """Every stored person's name (with an email, a phone number or both)."""
+        return sorted(set(self.people) | set(self.phones))
+
+    @staticmethod
+    def _match(name: str, pool, loose: bool = True) -> str | None:
         k = key(name)
         if not k:
             return None
-        if k in self.people:
-            return k, self.people[k]
+        if k in pool:
+            return k
         sq = _squash(k)
         for fits in (lambda p: p.split()[:1] == [k],
                      lambda p: _squash(p) == sq or _squash(p.split()[0]) == sq,
                      lambda p: len(sq) >= 5 and (_near(_squash(p), sq) or _near(_squash(p.split()[0]), sq)),
                      lambda p: _sounds_like(p, k),
                      lambda p: loose and _shaped_like(p, k)):
-            hits = [p for p in self.people if fits(p)]
+            hits = [p for p in pool if fits(p)]
             if len(hits) == 1:
-                return hits[0], self.people[hits[0]]
+                return hits[0]
             if hits:
                 return None                          # two people fit: not enough to choose
         return None
@@ -299,7 +388,7 @@ class Memory:
     def longer_person(self, name: str) -> bool:
         """Another stored name starts with this one ("sam" and "sam lee"): wait for the end before deciding."""
         k = key(name)
-        return any(p.startswith(k + " ") for p in self.people)
+        return any(p.startswith(k + " ") for p in self.everyone())
 
     def site(self, name: str) -> str | None:
         k = key(name)
@@ -324,7 +413,7 @@ class Memory:
         (three or more). None when `said` is a stored name as it is, or when not exactly one name fits."""
         k = key(said)
         forms = {}
-        for p in self.people:
+        for p in self.everyone():
             forms.setdefault(p, p)
             forms.setdefault(p.split()[0], p.split()[0])
         if not k or k in forms:
@@ -373,6 +462,18 @@ class Memory:
                 return Note(False, "That does not read as an email address", m.group("v").strip()[:60])
             whose = "your" if name == "me" else show_name(name) + ("’" if name.endswith("s") else "’s")
             return self._put("people", name, email, f"I’ll remember {whose} email", email)
+        phone = r"(?:phone(?:\s+number)?|number|cell(?:\s+(?:phone|number))?|mobile(?:\s+number)?)"
+        m = (re.match(r"^(?:the\s+)?" + phone + r"\s+(?:of|for)\s+(?P<n>.+?)\s+is\s+(?P<v>.+)$", low)
+             or re.match(r"^(?P<n>.+?)(?:'s|s')?\s+" + phone + r"\s+is\s+(?P<v>.+)$", low))
+        if m:
+            name, num = key(m.group("n")), spoken_phone(m.group("v"))
+            name = "me" if name in ("my", "i", "me", "mine") else name
+            if not name:
+                return Note(False, "I did not catch whose number that is", HELP_PHONE)
+            if num is None:
+                return Note(False, "That does not read as a phone number", m.group("v").strip()[:60])
+            whose = "your" if name == "me" else show_name(name) + ("’" if name.endswith("s") else "’s")
+            return self._put("phones", name, num, f"I’ll remember {whose} number", show_phone(num))
         m = re.match(r"^(?:that\s+)?my\s+(?P<n>.+?)\s+is\s+(?:at\s+)?(?P<v>.+)$", low) \
             or re.match(r"^(?:the\s+)?(?P<n>.+?)\s+is\s+(?:at\s+)?(?P<v>.+)$", low)
         if m:
@@ -387,15 +488,18 @@ class Memory:
                 if app:
                     return self._put("apps", name, app, f"I’ll use {show_name(app) if app.islower() else app} "
                                      f"as your {name}", "")
-        return Note(False, "I can remember emails, apps and sites", HELP)
+        return Note(False, "I can remember emails, numbers, apps and sites", HELP)
 
     def forget(self, text: str) -> Note:
         s = re.sub(r"^(?:please\s+)?forget\s+(?:about\s+)?(?:that\s+)?", "", " ".join(text.split()), flags=re.I)
-        k = key(re.sub(r"\b(?:e-?\s?mail(?:\s+address)?|my|the)\b", " ", s, flags=re.I))
-        hit = [(t, k) for t in TABLES if k and k in getattr(self, t)]
+        only = ("phones",) if re.search(r"\b(?:phone|number|cell|mobile)\b", s, re.I) else \
+            ("people",) if re.search(r"\be-?\s?mail\b", s, re.I) else TABLES
+        k = key(re.sub(r"\b(?:e-?\s?mail(?:\s+address)?|phone(?:\s+number)?|number|cell|mobile|my|the)\b", " ", s,
+                       flags=re.I))
+        hit = [(t, k) for t in only if k and k in getattr(self, t)]
         if not hit and k:
-            p = self.person(k)
-            hit = [("people", p[0])] if p else []
+            p = self.contact(k)
+            hit = [(t, p[0]) for t in ("people", "phones") if p and t in only and p[0] in getattr(self, t)]
         if not hit:
             return Note(False, f"Nothing saved for {show_name(k)}" if k else "I did not catch what to forget")
         for t, name in hit:

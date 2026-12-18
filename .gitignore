@@ -9,3 +9,5 @@ live_traces/
 *.pt
 hf_cache/
 .cache/
+build/
+dist/

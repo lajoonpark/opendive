@@ -13,8 +13,8 @@ def write(p, text):
 
 def test_defaults_are_local(tmp_path):
     s = S.load(str(tmp_path / "none.toml"), env={})
-    assert s["handoff.mode"] == "local" and s["handoff.provider"] == "openai-bedrock"
-    assert s["handoff.model"] == "us.openai.gpt-6.1-sol" and s["handoff.max_steps"] == 20
+    assert s["handoff.mode"] == "local" and s["handoff.provider"] == "anthropic"
+    assert s["handoff.model"] == "claude-sonnet-5-5" and s["handoff.max_steps"] == 20
     assert s["handoff.max_seconds"] == 180.0 and s["handoff.aws_region"] == ""
     assert set(s.sources.values()) == {"default"}
     assert s["ui.mode"] == "act"                       # the interface really acts unless told otherwise
@@ -28,7 +28,7 @@ def test_precedence_defaults_file_env_cli(tmp_path):
     assert s["handoff.max_steps"] == 7 and s.sources["handoff.max_steps"] == "env"
     assert s["handoff.model"] == "m-cli" and s.sources["handoff.model"] == "cli"
     assert s["handoff.max_seconds"] == 60.0 and isinstance(s["handoff.max_seconds"], float)
-    assert s["handoff.provider"] == "openai-bedrock" and s.sources["handoff.provider"] == "default"
+    assert s["handoff.provider"] == "anthropic" and s.sources["handoff.provider"] == "default"
 
 
 def test_path_from_environment_and_xdg(tmp_path):
@@ -43,7 +43,6 @@ def test_path_from_environment_and_xdg(tmp_path):
     ('[handoff]\nmode = "cloud"\n', "must be one of"),
     ('[handoff]\nmax_steps = 0\n', "between"),
     ('[handoff]\nmax_steps = "many"\n', "must be int"),
-    ('[handoff]\nwhat = 1\n', "unknown setting"),
     ('[handoff]\napi_key = "sk-not-a-real-key"\n', "looks like a secret"),
     ('[handoff\n', "not valid TOML"),
 ])
@@ -125,3 +124,15 @@ def test_ui_mode_setting_and_its_precedence(tmp_path):
     p = S.set_value("ui.mode", "show", str(tmp_path / "w.toml"))
     assert '[ui]\nmode = "show"' in open(p).read() and S.load(p, env={})["ui.mode"] == "show"
     assert any(line.strip().startswith("ui.mode = ") for line in S.describe(S.load(none, env={}), env={}))
+
+
+def test_settings_of_another_version_are_left_alone(tmp_path, capsys):
+    """The app and a development copy share the file: a key this version doesn't know must not stop the start
+    (seen 12-17: actions.model from a newer branch), and writing a setting keeps it in the file."""
+    f = write(tmp_path / "s.toml", '[future]\nthing = "x"\n[handoff]\nmode = "online"\n')
+    st = S.load(f, env={})
+    assert st["handoff.mode"] == "online" and "future.thing" not in st.values
+    assert any("future.thing" in n for n in st.notes) and "future.thing" in capsys.readouterr().err
+    S.set_value("handoff.mode", "local", f, env={})
+    text = open(f).read()
+    assert 'thing = "x"' in text and 'mode = "local"' in text

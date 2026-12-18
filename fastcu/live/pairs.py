@@ -13,6 +13,14 @@ DEFAULT_PAIR = "v3a"          # the pair the live harness uses (owner's choice 2
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _S3 = os.environ.get("FASTCU_S3", "s3://YOUR-BUCKET/fastcu")   # only for uploading new weights
 
+
+def data_root(env=None) -> str:
+    """Where the weight files are fetched to and read from: $FASTCU_HOME when it is set, else the repository.
+    OpenDive.app sets it to ~/Library/Application Support/OpenDive and runs in that folder, so the relative
+    checkpoint paths below (runs/..., results/...) resolve there and nothing is written into the signed app."""
+    env = os.environ if env is None else env
+    return os.path.expanduser(env["FASTCU_HOME"]) if env.get("FASTCU_HOME") else ROOT
+
 _V3A = "results/v3-train/v3a"
 _V3B = "results/v3-train/v3b"
 PAIRS: dict[str, dict] = {
@@ -63,6 +71,14 @@ PAIRS: dict[str, dict] = {
             "runs/rc-v3-bienc-s13/best/meta.json": "160acfa83cc553cc02a1602081fff3ab2551ad44ec1624edcc0ef5f0dfd80788",
             "results/v3-train/v3a/run/best/adapter_model.safetensors":
                 "46dbee66034252de6867eb5800e8a28a9930c0433a2096a63ad1680d663a7dbf",
+            "results/v3-train/v3a/run/best/adapter_config.json":
+                "2484a39885526db24b86be8a50b10f30ae5c7c99084d4345abeaef50d7bbd3a0",
+            "results/v3-train/v3a/run/best/posttrain.json":
+                "5b126fedc6efca958a19f5e2707b08edd88986afbdca38edd59f4eb36fcbf11c",
+            "results/v3-train/v3a/run/best/meta.json":
+                "53093cb052e30ce11528f441719c24429ef933d6ce537c5b800cbf908ba619e1",
+            "results/v3-train/v3a/run/best/config.yaml":
+                "233a9ec1fb4d9e05ac88a5a39fb7d2eb0b4c6cf113c602c623e424b65a326808",
         },
         "leftovers": "results/live-leftovers-v3a",
     },
@@ -89,6 +105,14 @@ PAIRS: dict[str, dict] = {
             "runs/rc-v3b-bienc-s13/best/meta.json": "86596904bc4a9cdf84528e5ab95a8703168b9f0d726d510d83e896166b49d088",
             "results/v3-train/v3b/run/best/adapter_model.safetensors":
                 "e2094af9cdecc4793a752731a0a21c1c9e27067da1474e9c8f2503a6c264c0c4",
+            "results/v3-train/v3b/run/best/adapter_config.json":
+                "2484a39885526db24b86be8a50b10f30ae5c7c99084d4345abeaef50d7bbd3a0",
+            "results/v3-train/v3b/run/best/posttrain.json":
+                "5e53635e976132636141c02d21023d638cd8264ad6c4b7b27aad7e44e99bf964",
+            "results/v3-train/v3b/run/best/meta.json":
+                "90bd9dc8b1e0755d1571d4373034912e311b0340dcae41301ac3cb5ba1dea431",
+            "results/v3-train/v3b/run/best/config.yaml":
+                "5599852313c9a00aac3f4a47cbdd182535ea746fa22105ae727e8774f24352a0",
         },
         "leftovers": "results/live-leftovers-v3b",
         "blind_eval": "results/blind-eval/be2",     # its own blind-v1 job (be1 scored v2 and v3a)
@@ -136,6 +160,25 @@ SLOT_FILLERS: dict[str, dict] = {
             "runs/slots-v2/final/meta.json": "dc9a66e92438e6f392f8bd9502d8e04cd91207b34e351bb5e9ae2d34cf5f72c2",
             "runs/slots-v2/final/selected.json": "3018d9ec368fbfaf1a898cbe530e26068ecabf51d6557dcf41bff2491f39cd65",
             "runs/slots-v2/final/train_done.json": "df97403edaa81c452b712122994c1c9446f7487cdd9bd4ab45e32b38a7ef5d12",
+        },
+    },
+}
+
+
+# Goal-mode 2B adapters: picked steps of multi-step tasks (fastcu.goal), loaded next to the one-step adapter on the
+# same base (brain.D1Which.add_adapter). goal-r2 = round 2 (12-17: teacher runs + DAgger, from v3a; 27/58 simple
+# held-out multi-step tasks vs 21 for v3a). One-step commands keep the pair's adapter.
+DEFAULT_GOAL = "goal-r2"
+GOAL_ADAPTERS: dict[str, dict] = {
+    "goal-r2": {
+        "path": "runs/goal-r2",
+        "s3": f"{_S3}/adapters/goal-r1/r2/best/",
+        "weights": {
+            "runs/goal-r2/adapter_config.json": "2484a39885526db24b86be8a50b10f30ae5c7c99084d4345abeaef50d7bbd3a0",
+            "runs/goal-r2/adapter_model.safetensors": "2aa95b195d16cc026ce108b891176a526ca365135267a3091cc8a333e96645c1",
+            "runs/goal-r2/config.yaml": "7073eb1eff5d1aa18c8d34baaf97029869601814b0a24fda6544a8d13f61145b",
+            "runs/goal-r2/meta.json": "5179094ae65af57559a3962f63a50326175567c53c85aba0653e91c6c7cd3b0c",
+            "runs/goal-r2/posttrain.json": "8616a7ccdff959cf35479f0bbfe4516747c827a9fc331b64d93be17bf67463f7",
         },
     },
 }

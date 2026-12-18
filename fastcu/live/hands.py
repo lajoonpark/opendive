@@ -110,6 +110,11 @@ def spoken_url(words: str) -> str:
     return u if "://" in u else "https://" + u
 
 
+BROWSERS = {"Safari", "Google Chrome", "Arc", "Firefox", "Microsoft Edge", "Brave Browser", "Chromium", "Aside"}
+CHROMIUM = {"com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "org.chromium.Chromium",
+            "company.thebrowser.Browser"}
+
+
 def _open_argv(url: str) -> list[str]:
     """`open <url>`: the Mac's default browser, or the one the owner's memory names as "browser"."""
     b = SK.browser()
@@ -117,6 +122,8 @@ def _open_argv(url: str) -> list[str]:
 
 
 COMPOSE_WAIT_S, COMPOSE_POLL_S, COMPOSE_TABS = 8.0, 0.15, 3
+TEXT_WAIT_S, TEXT_POLL_S = 6.0, 0.15         # a text: Messages in front with the cursor in its message field
+MESSAGES_ID = "com.apple.MobileSMS"
 COMPOSE_SCAN_NODES = 6000                 # _focus_body: the compose window's tree, breadth first, at most this many nodes
 
 
@@ -150,6 +157,39 @@ def _is_search_field(ops, el) -> bool:
         return False
     return role == "AXSearchField" or ops.attr(el, "AXSubrole") == "AXSearchField" or \
         re.search(r"\bsearch", _ax_label(ops, el)) is not None
+
+
+# "search X on youtube", "youtube X", "look up X on amazon" (owner, 12-18): that site's own search, in its search
+# box when the site is the page in front, else its search address. "google X" / "X on google" stays Google.
+SITE_SEARCH = {
+    "youtube": ("youtube.com", "https://www.youtube.com/results?search_query={q}"),
+    "amazon": ("amazon.com", "https://www.amazon.com/s?k={q}"),
+    "wikipedia": ("wikipedia.org", "https://en.wikipedia.org/w/index.php?search={q}"),
+    "reddit": ("reddit.com", "https://www.reddit.com/search/?q={q}"),
+    "github": ("github.com", "https://github.com/search?q={q}"),
+}
+SITE_SAID = re.compile(r"\b(?:on|in|at|from|over)\s+(?:the\s+)?(" + "|".join(SITE_SEARCH) + r")\b|^\W*(?:search\s+)?("
+                       + "|".join(SITE_SEARCH) + r")\b")
+
+
+def _outside(pending: str, query: str) -> str:
+    words, q = pending.casefold().split(), query.casefold().split()
+    for i in range(len(words) - len(q) + 1) if q else ():
+        if words[i:i + len(q)] == q:
+            return " ".join(words[:i] + ["…"] + words[i + len(q):])
+    return " ".join(words)
+
+
+def site_said(pending: str, query: str) -> tuple[str | None, str]:
+    """(site, query without the site's name) for "search X on youtube" / "youtube X"; (None, query) otherwise."""
+    q = query.strip()
+    m = re.search(r"\s+(?:on|in|at|from)\s+(?:the\s+)?(" + "|".join(SITE_SEARCH) + r")\W*$", q, re.I)
+    if m:                                                  # the slot kept the site's name: "lofi on youtube"
+        return m.group(1).casefold(), q[:m.start()].strip()
+    m = SITE_SAID.search(_outside(pending, q))
+    if m:
+        return (m.group(1) or m.group(2)).casefold(), q
+    return None, q
 
 
 def web_said(pending: str, query: str) -> bool:
@@ -203,7 +243,57 @@ SYSTEM: dict[str, tuple[str, object]] = {
     "screen_saver": ("app", "ScreenSaverEngine"),
     "empty_trash": ("osa", 'tell application "Finder" to empty trash'),
     "eject_disks": ("osa", 'tell application "Finder" to eject (every disk whose ejectable is true)'),
+    # the front window, whatever the app (owner, 12-17: "scrolling still doesnt work?", "Can it also minimize /
+    # hide apps?"): a wheel event at the window's main scroll area; window keys, or the app named in the command
+    "scroll_down": ("scroll", "down"),
+    "scroll_up": ("scroll", "up"),
+    "scroll_to_top": ("scroll", "top"),
+    "scroll_to_bottom": ("scroll", "bottom"),
+    "minimize_window": ("window", "minimize"),
+    "hide_app": ("window", "hide"),
+    "hide_others": ("key", "cmd-opt-h"),
+    "full_screen": ("window", "full_screen"),
+    # "clear my desktop" (owner, 12-18): every app's windows hidden, none closed or quit (nothing is lost)
+    "show_desktop": ("osa", 'tell application "System Events" to set visible of (every process whose visible is '
+                            'true and background only is false and name is not "OpenDive") to false'),     # "make messages full screen": that app to the front first
 }
+SCROLL_LINES = 8                                 # one "scroll down": about a third of a window
+SCROLL_END = (8, 50)                             # "to the top / bottom": 8 runs of four screenfuls
+def _type_lines(o, text: str) -> None:
+    """Goal keys typing: a line break as a Return press, the lines as text. A key event whose text held a line
+    break made Notes type the rest of the text twice (owner's Mac 12-18: '...Avenue: 767 Fifth ...' then
+    ' 767 Fifth ...' on a new line; the copy began right after the first 20-unit event, the one with the
+    break)."""
+    for i, line in enumerate(str(text).split("\n")):
+        if i:
+            o.key("return")
+        if line:
+            o.type_text(line)
+
+
+def notes_html(text: str) -> str:
+    """A Notes body is HTML: one <div> per line, so the first line is the title and line breaks stay (the
+    reasoning model's "title\\nline 1\\nline 2" became one paragraph, owner's Mac 12-18). A literal
+    backslash-n from a model's JSON counts as a line break."""
+    import html
+    lines = str(text).replace("\\n", "\n").split("\n")
+    return "".join(f"<div>{html.escape(ln, quote=False) or '<br>'}</div>" for ln in lines)
+
+
+def dark_target(pending: str | None) -> bool | None:
+    """What "dark mode" was asked for: True (on / dark), False (off / light), None (just "toggle"). The toggle
+    turned an already dark Mac light on "turn on dark mode" (owner's Mac 12-18)."""
+    ws = re.findall(r"[a-z]+", (pending or "").casefold())
+    if not ws:
+        return None
+    if "light" in ws or any(w in ws for w in ("off", "disable", "deactivate", "stop")):
+        return False
+    if any(w in ws for w in ("on", "enable", "activate", "use", "to", "start")) or ws[:1] in (["dark"], ["go"]):
+        return True
+    return None
+
+
+WINDOW_KEYS = {"minimize": "cmd-m", "hide": "cmd-h", "full_screen": "ctrl-cmd-f"}
 UNSUPPORTED_SYSTEM = {
     "do_not_disturb": "no public API; a Shortcuts shortcut could do it (owner's choice)",
     "night_shift": "no public API",
@@ -212,7 +302,6 @@ UNSUPPORTED_SYSTEM = {
     "stage_manager": "no public API",
     "bluetooth": "needs the blueutil tool",
     "app_expose": "no key code without the user's own Mission Control shortcut settings",
-    "show_desktop": "the default key (F11 / fn-F11) depends on the keyboard settings",
     "notification_center": "no public API",
     "control_center": "no public API",
     "log_out": "deliberately not wired: final tier and ends the session (enable after the first sessions)",
@@ -338,6 +427,7 @@ class LiveText:
 
 
 class Hands:
+    search_miss = ""                             # why the last in-page search did not happen (for the log)
     def __init__(self, ops, allow_apps: set[str] | None = None, shot_dir: str = "~/Desktop", slots=None,
                  see=None):
         """slots: the learned slot filler (fastcu.live.slots.fill_route): a Filler, a checkpoint folder,
@@ -346,6 +436,9 @@ class Hands:
         only the accessibility tree is used."""
         self.ops = ops
         self.see = see
+        # Goal mode's own steps (fastcu.goal.live sets it around a goal; the practice-Mac agent always): the
+        # row click, click-into-field, slider and typed-keys fallbacks. One-step mode keeps its tested paths.
+        self.goal_steps = False
         self.slots = slots
         self.last_commit = None          # (pid, field) of the last live text committed without Enter
         self.allow = {a.casefold() for a in allow_apps} if allow_apps else None
@@ -361,12 +454,117 @@ class Hands:
         return (f.get("pid"), f.get("bundle_id")) != (screen.front.get("pid"), screen.front.get("bundle_id"))
 
     # -- planning
-    def plan(self, cand: Candidate, screen: Screen, pending: str = "") -> Plan:
+    def plan(self, cand: Candidate, screen: Screen, pending: str = "", values: dict | None = None) -> Plan:
+        """values: slot values given by the caller (goal mode's teacher), used as they are for a route
+        instead of filling them from `pending`."""
         fn = getattr(self, f"_plan_{cand.kind}", None)
         if fn is None:
             return Plan(cand.id, cand.kind, f"{cand.kind}: {cand.text}", screen.front.get("name", ""),
                         problem=f"candidate kind {cand.kind!r} is not supported yet", problem_status=UNSUPPORTED)
+        if cand.kind == "route" and values:
+            return fn(cand, screen, screen.extras.get(cand.id) or {}, pending, values=values)
         return fn(cand, screen, screen.extras.get(cand.id) or {}, pending)
+
+    # -- key (goal mode's overlay, fastcu.goal.prompt.KEYS): a key combo, or scrolling the front window
+    def _plan_key(self, c, screen, ex, pending) -> Plan:
+        from ..goal.prompt import KEY_COMBO
+        combo = KEY_COMBO.get(c.id) or ex.get("combo") or ""
+        app = screen.front.get("name", "")
+        p = Plan(c.id, "key", f"press {combo}" if not combo.startswith("scroll:") else combo.replace(":", " "), app)
+        if not combo:
+            p.problem, p.problem_status = f"candidate kind 'key' is not supported yet: no key for {c.id!r}", UNSUPPORTED
+            return p
+
+        def run():
+            if combo == "open_last":
+                last = getattr(self, "_last_item", None)
+                if not last or last[0] != screen.front.get("pid") or time.monotonic() - last[2] > 120:
+                    return _fail(p, "nothing was selected in this app just before")
+                f = last[1]
+                self.ops.mouse_click(f[0] + min(f[2] / 2, 40), f[1] + f[3] / 2, count=2)
+                return _ok(p, post="double-clicked")
+            if combo.startswith("win:"):
+                return self._window_step(p, screen, combo.split(":", 1)[1])
+            if combo.startswith("scroll:"):
+                # at the front window's main scroll area: a wheel event goes wherever the pointer is, and the
+                # pointer may be over another window or the Dock (pilot 12-16: three scrolls, Reminders never
+                # came into view in System Settings)
+                how = combo.split(":", 1)[1]
+                if screen.front.get("name") in BROWSERS and how in ("down", "up"):
+                    # a web page: Page Down / Page Up (wheel events left Wikipedia at its title in Safari and
+                    # Chrome on the practice Mac, scroll-v1 12-17, while "page down twice" worked)
+                    self.ops.key("page_" + how)
+                    return _ok(p, post="page " + how)
+                at, h = self._scroll_point(screen, with_height=True)
+                if hasattr(self.ops, "scroll_by"):     # about three quarters of the area: one screenful, overlap kept
+                    self.ops.scroll_by(at[0] if at else None, at[1] if at else None, how,
+                                       max(200.0, min(1200.0, 0.75 * h)) if h else 500.0)
+                else:
+                    self.ops.scroll(at[0] if at else None, at[1] if at else None, how, 8)
+                return _ok(p, post=f"at {tuple(round(v) for v in at)}" if at else "at the pointer")
+            if combo.startswith("repeat:"):             # "repeat:10:shift-right" (nudge a shape in Freeform)
+                _, n, k = combo.split(":", 2)
+                for _i in range(int(n)):
+                    self.ops.key(k)
+                return _ok(p, post=f"{n} times")
+            self.ops.key(combo)
+            return _ok(p)
+        p.run = run
+        return p
+
+    def _scroll_point(self, screen, with_height: bool = False):
+        """Centre of the largest scroll area of the front app's window (else of the window), or None; with
+        with_height, (centre, that area's height) with None for both when there is no window."""
+        o = self.ops
+        pid = screen.front.get("pid")
+        app = o.app_element(pid) if pid is not None else None
+        aw = o.attrs(app, ("AXFocusedWindow", "AXMainWindow")) if app is not None else {}
+        win = aw.get("AXFocusedWindow") or aw.get("AXMainWindow")
+        if win is None:
+            return (None, None) if with_height else None
+        areas = [f for f in (_frame(o, e) for e in self._find_all(win, lambda e: o.attr(e, "AXRole") == "AXScrollArea",
+                                                                   400, 8)) if f]
+        f = max(areas, key=lambda r: r[2] * r[3]) if areas else _frame(o, win)
+        at = (f[0] + f[2] / 2, f[1] + f[3] / 2) if f else None
+        return (at, f[3] if f else None) if with_height else at
+
+    def _window_step(self, p: Plan, screen, how: str) -> Result:
+        """Resize or move the front app's window by a quarter of the screen, kept on the screen (asked 12-16:
+        "scrolling, resizing windows, etc. it should be able to do all of that")."""
+        o = self.ops
+        app = o.app_element(screen.front.get("pid")) if screen.front.get("pid") is not None else None
+        aw = o.attrs(app, ("AXFocusedWindow", "AXMainWindow")) if app is not None else {}
+        win = aw.get("AXFocusedWindow") or aw.get("AXMainWindow")
+        f = _frame(o, win)
+        if f is None:
+            return _fail(p, "the front app has no window to move")
+        sw, sh = o.screen_size()
+        top = 25.0                                          # below the menu bar
+        x, y, w, h = f
+        dw, dh = sw / 4, (sh - top) / 4
+        if how == "wider":
+            w = min(sw, w + dw); x = min(x, sw - w)
+        elif how == "narrower":
+            w = max(300.0, w - dw)
+        elif how == "taller":
+            h = min(sh - top, h + dh); y = min(y, sh - h)
+        elif how == "shorter":
+            h = max(200.0, h - dh)
+        elif how == "left":
+            x = max(0.0, x - dw)
+        elif how == "right":
+            x = min(sw - w, x + dw)
+        elif how == "up":
+            y = max(top, y - dh)
+        elif how == "down":
+            y = min(sh - h, y + dh)
+        x, y = max(0.0, x), max(top, y)
+        err = o.set_window_frame(win, pos=(x, y), size=(w, h))
+        g = _frame(o, win)
+        post = f"window {tuple(round(v) for v in f)} -> {tuple(round(v) for v in g) if g else None}"
+        if g is not None and tuple(round(v) for v in g) == tuple(round(v) for v in f):
+            return _fail(p, "the window did not change (it may not be resizable)")
+        return _ok(p, post=post) if err == 0 or g is not None else _fail(p, f"could not move the window (error {err})")
 
     def execute(self, plan: Plan, dry_run: bool = True) -> Result:
         t = time.perf_counter()
@@ -439,17 +637,75 @@ class Hands:
         if then_play:
             p.what += ", then its page's Play"
 
+        row = _list_row(self.ops, el) if self.goal_steps and role in LIST_ITEM_ROLES else None
+        is_value = self.goal_steps and role in VALUE_ROLES
+
         def run():
+            if is_value:
+                err = self.ops.set_attr(el, "AXFocused", True)
+                return (_ok(p, post=f"focused, value {self.ops.attr(el, 'AXValue')!r}") if err == 0 else
+                        _fail(p, f"could not focus it (error {err})"))
+            # A file in a Finder list, an Open dialog or a column view is a text field (or a cell) inside a
+            # row: focusing it selects nothing, and a row has no AXPress. Select the row itself (pilot 12-16:
+            # "select Taxes", "select todo.txt" did nothing, the teacher tried again and gave up).
+            if row is not None and not (is_text and _editable_text(self.ops, el)):
+                # a click first: in a sidebar a click also goes there (AXSelected alone may not); then make sure
+                f = _frame(self.ops, el) or _frame(self.ops, row) or (
+                    ex.get("frame") if T.has_area(ex.get("frame") or ()) else None)
+                if f:
+                    self.ops.click(f[0] + min(f[2] / 2, 40), f[1] + f[3] / 2)
+                    self._last_item = (screen.front.get("pid"), f, time.monotonic())
+                    time.sleep(0.1)
+                    if self.ops.attr(row, "AXSelected"):
+                        return _ok(p, fallback="coordinates", post="row selected (clicked)")
+                err = self.ops.set_attr(row, "AXSelected", True)
+                if err == 0 and self.ops.attr(row, "AXSelected"):
+                    return _ok(p, post="row selected")
             if is_text:
                 err = self.ops.set_attr(el, "AXFocused", True)
-                if err != 0:
-                    return _fail(p, f"could not focus it (error {err})")
-                return _ok(p, post=f"focused={self.ops.attr(el, 'AXFocused')!r}")
+                if not self.goal_steps:          # one-step mode: exactly as before
+                    if err != 0:
+                        return _fail(p, f"could not focus it (error {err})")
+                    return _ok(p, post=f"focused={self.ops.attr(el, 'AXFocused')!r}")
+                focused = self.ops.attr(el, "AXFocused")
+                pid = screen.front.get("pid")
+                fe = self.ops.focused_element(pid) if pid is not None else None
+                if fe is not None and self.ops.attr(fe, "AXRole") not in TEXT_FIELD_ROLES:
+                    focused = False      # it says focused, but the keyboard is elsewhere (Calendar's toolbar search)
+                self._last_focus = (pid, el, time.monotonic())
+                if err != 0 or focused is False:
+                    # SwiftUI search fields (Weather, Clock's city search) refuse AXFocused: click into them
+                    # (pilot 12-16: "focus Weather search" three times, nothing happened).
+                    f = _frame(self.ops, el) or (ex.get("frame") if T.has_area(ex.get("frame") or ()) else None)
+                    if f:
+                        self.ops.click(f[0] + f[2] / 2, f[1] + f[3] / 2)
+                        time.sleep(0.1)
+                        fe = self.ops.focused_element(pid) if pid is not None else None
+                        in_field = fe is not None and self.ops.attr(fe, "AXRole") in TEXT_FIELD_ROLES
+                        end = self._caret_to_end(fe) if in_field else ""
+                        return _ok(p, fallback="coordinates",
+                                   post=("clicked into it; the keyboard is in a text field" + end if in_field else
+                                         f"clicked into it; focused={self.ops.attr(el, 'AXFocused')!r}, the keyboard "
+                                         "focus is not reported in a text field"))
+                    if err != 0:
+                        return _fail(p, f"could not focus it (error {err})")
+                return _ok(p, post=f"focused={focused!r}" + (self._caret_to_end(el) if focused else ""))
+            fr = _frame(self.ops, el) if self.goal_steps else None
+            if fr:
+                self._last_item = (screen.front.get("pid"), fr, time.monotonic())
+            if self.goal_steps and role == "item" and (fr or T.has_area(ex.get("frame") or ())):
+                # a text-only list row (fastcu.mac.convert._tap_row) answers a click, not AXPress
+                f = fr or ex["frame"]
+                self.ops.click(f[0] + min(f[2] / 2, 200), f[1] + f[3] / 2)
+                return _ok(p, fallback="coordinates", post="clicked the row")
             if "AXPress" in self.ops.action_names(el):
                 before = self._spotify_before(screen.front.get("pid")) if then_play else None
                 err = self.ops.perform(el, "AXPress")
                 if err == 0 and then_play:
                     return self._spotify_page_play(p, c.text, screen.front.get("pid"), before)
+                if err == -25200 and self.goal_steps:
+                    # Contacts' Edit, Reminders' Edit Details: the app acts but answers "failure"
+                    return _ok(p, post="AXPress reported an error (-25200); the app may still have acted")
                 return _ok(p) if err == 0 else _fail(p, f"AXPress error {err}")
             f = ex.get("frame")
             if f and T.has_area(f):
@@ -488,10 +744,57 @@ class Hands:
         how, arg = SYSTEM[slug]
         p.what = f"{c.text} ({how}: {arg if not isinstance(arg, list) else ' '.join(arg)})"
 
+        if slug == "dark_mode" and dark_target(pending) is not None:
+            on = dark_target(pending)
+            arg = ('tell application "System Events" to tell appearance preferences to set dark mode to '
+                   + ("true" if on else "false"))
+            p.what = f"{c.text} ({'on' if on else 'off'})"
+        named = self._named_app(screen, pending, c.id, running_only=arg != "full_screen") if how == "window" else None
+        if named:
+            p.what = f"{c.text}: {named}"
+
         def run():
             if how == "media":
                 self.ops.media_key(arg)
                 return _ok(p)
+            if how == "scroll":
+                if screen.front.get("name") in BROWSERS:
+                    # a web page: Page Down / Up, Home / End (wheel lines barely moved Safari and Chrome:
+                    # goal thread's scroll-v1, 12-17)
+                    k = {"down": "page_down", "up": "page_up", "top": "home", "bottom": "end"}[arg]
+                    self.ops.key(k)
+                    return _ok(p, post=k)
+                at, h = self._scroll_point(screen, with_height=True)
+                x, y = (at[0], at[1]) if at else (None, None)
+                d = "up" if arg in ("up", "top") else "down"
+                if hasattr(self.ops, "scroll_by"):           # about a screenful of pixel events (overlap kept)
+                    page = max(200.0, min(1200.0, 0.75 * h)) if h else 500.0
+                    for i in range(1 if arg in ("down", "up") else SCROLL_END[0]):
+                        self.ops.scroll_by(x if i == 0 else None, y if i == 0 else None, d,
+                                           page if arg in ("down", "up") else 4 * page)
+                elif arg in ("down", "up"):
+                    self.ops.scroll(x, y, arg, SCROLL_LINES)
+                else:
+                    for i in range(SCROLL_END[0]):           # the pointer moves there once
+                        self.ops.scroll(x if i == 0 else None, y if i == 0 else None, d, SCROLL_END[1])
+                return _ok(p, post=f"at {tuple(round(v) for v in at)}" if at else "at the pointer")
+            if how == "window":
+                if named and arg == "full_screen":       # the named app in front (opened if need be), then its key
+                    f = self.ops.activate(named)
+                    if (f or {}).get("name", named).casefold() != named.casefold():
+                        return _fail(p, f"{named} did not come to the front")
+                    time.sleep(0.25)                     # the window must be key for the key to reach it
+                    self.ops.key(WINDOW_KEYS[arg])
+                    return _ok(p, post=named)
+                if named:
+                    script = (f'tell application "System Events" to set visible of process {_q(named)} to false'
+                              if arg == "hide" else
+                              f'tell application "System Events" to tell process {_q(named)} to '
+                              f'set value of attribute "AXMinimized" of window 1 to true')
+                    r = self.ops.osascript(script)
+                    return _ok(p, post=named) if r.returncode == 0 else _fail(p, (r.stderr or "").strip()[:200])
+                self.ops.key(WINDOW_KEYS[arg])
+                return _ok(p, post=screen.front.get("name") or None)
             if how == "key":
                 self.ops.key(arg)
                 return _ok(p)
@@ -516,6 +819,26 @@ class Hands:
         p.run = run
         return p
 
+    def _named_app(self, screen, pending: str, cid: str, running_only: bool = True) -> str | None:
+        """A running app other than the front one that the command names ("hide spotify", "minimize the notes
+        window"): its name, else None (the front app's window then)."""
+        said = re.sub(r"[^a-z0-9 ]", " ", str(pending).lower()).split()
+        if not said:
+            return None
+        front = (screen.front.get("name") or "").casefold()
+        best = None
+        for c in screen.context.candidates:
+            if c.kind != "app" or (running_only and not (screen.extras.get(c.id) or {}).get("running")):
+                continue
+            name = re.sub(r"[^a-z0-9 ]", " ", c.text.lower()).split()
+            if not name or c.text.casefold() == front:
+                continue
+            n = len(name)
+            hit = any(said[i:i + n] == name for i in range(len(said) - n + 1)) or "".join(name) in said
+            if hit and (best is None or n > best[0]):
+                best = (n, c.text)
+        return best[1] if best else None
+
     def _wifi(self, p: Plan) -> Result:
         r = self.ops.run(["/usr/sbin/networksetup", "-getairportpower", "en0"])
         if r.returncode != 0:
@@ -526,16 +849,20 @@ class Hands:
             _fail(p, (r.stderr or "").strip()[:200])
 
     # -- route
-    def _plan_route(self, c, screen, ex, pending) -> Plan:
+    def _plan_route(self, c, screen, ex, pending, values: dict | None = None) -> Plan:
         base = c.id.rsplit("-", 1)[0] if c.id not in ROUTES and c.id not in UNSUPPORTED_ROUTES else c.id
-        sk = SK.parse(pending.split()) if base == SK.WEB_OPEN else None
+        sk = SK.parse(pending.split()) if base == SK.WEB_OPEN and not values else None
         if sk is not None:                       # a known site or a mail draft: the address comes from the memory
-            p = Plan(c.id, "route", sk.what, "Finder" if sk.kind == "folder" else "web", slots={c.slots[0] if c.slots else "url": sk.value},
+            app = {"folder": "Finder", "text": "Messages", "send": "Messages"}.get(sk.kind, "web")
+            p = Plan(c.id, "route", sk.what, app, slots={c.slots[0] if c.slots else "url": sk.value},
                      slots_source="memory", slots_ms=0.0, label=sk.label, problem=sk.problem, skill=sk.kind)
             p.run = lambda: self._open_known(p, sk)
             return p
         t = time.perf_counter()
-        values, source = SL.fill_route(c, pending, self.slots)
+        if values:
+            values, source = {k: str(values.get(k, "")) for k in c.slots}, "given"
+        else:
+            values, source = SL.fill_route(c, pending, self.slots)
         ms = (time.perf_counter() - t) * 1000
         app = ROUTES.get(base, (None, None))[1] or screen.front.get("name", "")
         p = Plan(c.id, "route", f"{c.text} {values}", app, slots=values, slots_source=source, slots_ms=ms)
@@ -571,32 +898,129 @@ class Hands:
                 return p
             p.what = f"open the folder {folder} in Finder"
         here = how in ("web_search", "aside_search") and not web_said(pending, v)
+        site = None
         if here:
+            site, v = site_said(pending, v)
+            p.slots = {**(p.slots or {}), **({"site": site} if site else {})} if site else p.slots
+        if site:
+            p.what = f"search {site} for {v!r}"
+        elif here:
             p.what = f"search for {v!r}: in the page in front when it has a search field, else on the web"
-        p.run = lambda: self._route(p, how, v, screen, here)
+        p.run = lambda: self._route(p, how, v, screen, here, site)
         return p
 
-    def _route(self, p: Plan, how: str, v: str, screen: Screen, here: bool = False) -> Result:
+    def _route(self, p: Plan, how: str, v: str, screen: Screen, here: bool = False, site: str | None = None) -> Result:
         o = self.ops
         if how == "type":
             pid = screen.front.get("pid")
+            fe = o.focused_element(pid)
+            if self.goal_steps and fe is not None and o.attr(fe, "AXRole") in DATE_ROLES:
+                # set the picker's value (an NSDate) when the text reads as a time or a date; else type keys
+                # segment by segment ("2:00 pm", "12/22/2026")
+                cur = o.attr(fe, "AXValue")
+                new = _date_value(cur, v)
+                if new is not None:
+                    err = o.set_attr(fe, "AXValue", _nsdate(new))
+                    got = o.attr(fe, "AXValue")
+                    if err == 0 and _same_minute(got, new):
+                        return _ok(p, post=f"date field set to {new:%Y-%m-%d %H:%M}")
+                o.type_text(v)
+                return _ok(p, fallback="keys", post=f"typed into the date field, value {o.attr(fe, 'AXValue')!r}")
+            if self.goal_steps and fe is not None and o.attr(fe, "AXRole") in VALUE_ROLES and _number(v) is not None:
+                # "set the minutes to 25" on Clock's timer: a slider or stepper takes the number as its value
+                err = o.set_attr(fe, "AXValue", _number(v))
+                got = o.attr(fe, "AXValue")
+                return (_ok(p, post=f"value {got!r}") if err == 0 else
+                        _fail(p, f"could not set the value (error {err})"))
             el, why = self._typing_target(pid)
             if el is None:
                 return _fail(p, why)
-            v = self._lead_space(pid, el, o.selection(el)) + v
+            if self.goal_steps and o.attr(el, "AXRole") == "AXComboBox":
+                # a size / zoom box holds one value: replace it (TextEdit's font size "2" + "72" became 272,
+                # Skydive run 12-17)
+                o.key("cmd-a")
+                o.type_text(v)
+                time.sleep(0.1)
+                return _ok(p, fallback="keys", post=f"value {o.attr(el, 'AXValue')!r}")
+            if self.goal_steps and (screen.front or {}).get("bundle_id") in CHROMIUM and not _in_web(o, el):
+                # a Chromium address bar keeps its own model: a value set through AX shows the URL, but Return
+                # then does nothing (VM runs 12-17: "Chrome still shows a New Tab page"). Type keys.
+                o.key("cmd-a")
+                o.type_text(v)
+                time.sleep(0.1)
+                return _ok(p, fallback="keys", post=f"typed; field reads {str(o.attr(el, 'AXValue') or '')[:60]!r}")
+            if self.goal_steps and _in_web(o, el):
+                # Electron / web editors (Obsidian's title and body): keys, which replace a selection the way a
+                # person's typing does; AXSelectedText landed mid-word ("Unti weekend bagtled", held-out 12-17)
+                _type_lines(o, v)
+                time.sleep(0.1)
+                return _ok(p, fallback="keys", post=f"typed; field reads {str(o.attr(el, 'AXValue') or '')[:60]!r}")
+            if self.goal_steps and not isinstance(o.attr(el, "AXValue"), str):
+                # a field whose value cannot be read (Gmail's Subject in Aside, owner's Mac 12-18): an AX insert
+                # reports success and nothing lands, and nothing can tell. Keys, as a person types.
+                _type_lines(o, v)
+                time.sleep(0.1)
+                got = o.attr(el, "AXValue")
+                ok = isinstance(got, str) and v.strip() in got
+                return _ok(p, fallback="keys", post="text is in the field" if ok else "typed keys, could not read it back")
+            sel = o.selection(el)
+            before = o.attr(el, "AXValue")
+            lead = self._lead_line(el, before, sel) if self.goal_steps else ""
+            v = (lead or self._lead_space(pid, el, sel)) + v
             err = o.set_attr(el, "AXSelectedText", v)
             if err != 0:
                 return _fail(p, f"could not insert the text (error {err})")
             got = o.attr(el, "AXValue")
-            return _ok(p, post="text is in the field" if isinstance(got, str) and v in got else "could not read it back")
+            if self.goal_steps and isinstance(got, str) and v.strip() and v.strip() not in got and got != before:
+                # the value changed but does not hold the text as sent (Notes turns quotes and dashes into its
+                # own, or reads back late): it took the insert. Keys now would type it twice (practice Mac 12-18:
+                # a two-sentence summary landed back to back, and again after select all).
+                time.sleep(0.15)
+                got = o.attr(el, "AXValue")
+                tail = str(got or "")[-80:].replace("\n", " / ")
+                return _ok(p, post=f"text inserted; the field ends {tail!r}")
+            if self.goal_steps and isinstance(got, str) and v.strip() and v.strip() not in got:
+                # The field took the call but its value did not change: web pages (Chrome settings search,
+                # a site's search box) and SwiftUI fields (Weather, Clock) ignore AXSelectedText. Type keys.
+                # Notes can read back late: look once more before typing (keys after a late insert = twice).
+                time.sleep(0.25)
+                late = o.attr(el, "AXValue")
+                if isinstance(late, str) and late != before:
+                    return _ok(p, post=f"text inserted; the field ends {late[-80:].replace(chr(10), ' / ')!r}")
+                _type_lines(o, v)
+                time.sleep(0.1)
+                got = o.attr(el, "AXValue")
+                ok = isinstance(got, str) and v.strip() in got
+                return _ok(p, fallback="keys", post="text is in the field" if ok else "typed keys, could not read it back")
+            if isinstance(got, str) and v in got:
+                return _ok(p, post="text is in the field")
+            why = f"could not read it back ({o.attr(el, 'AXRole')}, value {type(got).__name__})" if self.goal_steps \
+                else "could not read it back"
+            return _ok(p, post=why)
+        miss = ""
+        if site:                                           # "search X on youtube": the site's own search
+            domain, url = SITE_SEARCH[site]
+            done = self._search_here(v, host_ends=domain)
+            if done:
+                return _ok(p, post=done)
+            r = o.run(_open_argv(url.format(q=urllib.parse.quote_plus(v))))
+            return _ok(p, post=f"{site} search opened", fallback=self.search_miss or None) if r.returncode == 0 \
+                else _fail(p, (r.stderr or "").strip()[:200])
         if how in ("web_search", "aside_search") and here:
             done = self._search_here(v)                    # the page in front has its own search field: use it
             if done:
                 return _ok(p, post=done)
+            miss = self.search_miss
         if how == "web_search":
             r = o.run(_open_argv("https://www.google.com/search?q=" + urllib.parse.quote_plus(v)))
         elif how == "web_open":
-            r = o.run(_open_argv(spoken_url(v)))
+            argv = _open_argv(spoken_url(v))
+            front = (screen.front or {}).get("name") or ""
+            if self.goal_steps and front in BROWSERS and "-a" not in argv:
+                # "load X in Chrome": the browser in front, not the default one (VM runs 12-17: the page opened in
+                # Safari behind Chrome, Chrome stayed on a New Tab page)
+                argv = ["/usr/bin/open", "-a", front, spoken_url(v)]
+            r = o.run(argv)
         elif how == "aside_search":
             r = o.run(["/usr/bin/open", "-a", "Aside", "https://www.google.com/search?q=" + urllib.parse.quote_plus(v)])
         elif how == "aside_open":
@@ -608,17 +1032,25 @@ class Hands:
         elif how == "spotify_play":
             return self._spotify_play(p, v, search=True)
         elif how == "notes_new":
-            r = o.osascript(f'tell application "Notes" to make new note with properties {{body:{_q(v)}}}')
+            # `show`: the new note is the selected one, so "add to my note" next reads it, not an older one
+            # (owner's Mac 12-18)
+            r = o.osascript(f'tell application "Notes" to show (make new note with properties '
+                            f'{{body:{_q(notes_html(v))}}})')
         elif how == "terminal_run":
             r = o.osascript(f'tell application "Terminal" to do script {_q(v)} in front window')
         else:
             return _fail(p, f"no executor for {how}")
-        return _ok(p) if r.returncode == 0 else _fail(p, (r.stderr or "").strip()[:200])
+        return _ok(p, fallback=f"web: {miss}" if miss else None) if r.returncode == 0 else \
+            _fail(p, (r.stderr or "").strip()[:200])
 
 
     # -- a site or a mail draft from the memory rules (fastcu.skills)
     def _open_known(self, p: Plan, sk) -> Result:
         o = self.ops
+        if sk.kind == "text":
+            return self._text_open(p, sk)
+        if sk.kind == "send":
+            return self._text_send(p, sk)
         if sk.kind == "draft":
             done = self._compose_here(sk)                  # Gmail is the page in front: its own Compose, no new tab
             if done:
@@ -629,6 +1061,71 @@ class Hands:
         if sk.kind != "draft":
             return _ok(p)
         return _ok(p, post=self._wait_compose())
+
+    # -- a text in Messages (fastcu.skills "text sam that ..."): typed, NEVER sent here ("Type it,
+    # wait for send"). Only "send it" (the owner's own word, _text_send) or his Return sends it.
+    def _messages_field(self, pid):
+        """The focused text field of Messages when the keyboard focus is in one (the message field of the new
+        message, once the address opened it), else None."""
+        o = self.ops
+        el = o.focused_element(pid) if pid is not None else None
+        if el is None or o.attr(el, "AXRole") not in TEXT_FIELD_ROLES:
+            return None
+        label = " ".join(str(o.attr(el, a) or "") for a in ("AXPlaceholderValue", "AXDescription", "AXTitle")).lower()
+        if re.search(r"\bto\b:?", label) and not re.search(r"message|imessage|sms|rcs", label):
+            return None                                    # the To field (the address did not resolve): never type there
+        return el
+
+    def _text_open(self, p: Plan, sk) -> Result:
+        o = self.ops
+        r = o.run(["/usr/bin/open", sk.url])
+        if r.returncode != 0:
+            return _fail(p, (r.stderr or "").strip()[:200] or "could not open Messages")
+        t0, el, pid = time.monotonic(), None, None
+        while time.monotonic() - t0 < TEXT_WAIT_S:          # Messages in front, the cursor in its message field
+            f = o.front() or {}
+            if (f.get("name") or "").casefold() == "messages" or f.get("bundle_id") == MESSAGES_ID:
+                pid = f.get("pid")
+                el = self._messages_field(pid)
+                if el is not None and (not sk.body or sk.body in str(o.attr(el, "AXValue") or "")):
+                    break
+            o.wait(TEXT_POLL_S)
+        if pid is None:
+            return _fail(p, "Messages did not come to the front")
+        if not sk.body:
+            SK.typed_text("", sk.value)
+            return _ok(p, post="the chat is open in Messages, nothing typed")
+        got = str(o.attr(el, "AXValue") or "") if el is not None else ""
+        if sk.body in got:
+            SK.typed_text(sk.body, sk.value)
+            return _ok(p, post="the text is in the message field, NOT sent (Return or “send it” sends it)")
+        if el is None:
+            return _fail(p, "Messages opened, but the cursor is not in a message field: nothing was typed")
+        # the address did not bring the text (some macOS versions drop body=): type it into the field. No Return.
+        o.type_text(clean_text(sk.body))
+        o.wait(0.15)
+        got = str(o.attr(el, "AXValue") or "")
+        SK.typed_text(sk.body, sk.value)
+        return _ok(p, fallback="keys", post="typed into the message field, NOT sent" if sk.body in got else
+                   "typed keys, could not read the field back; NOT sent")
+
+    def _text_send(self, p: Plan, sk) -> Result:
+        """"send it": Return in Messages' message field, only when Messages is in front and the field still holds
+        the text OpenDive typed (else nothing is pressed)."""
+        o = self.ops
+        f = o.front() or {}
+        if not ((f.get("name") or "").casefold() == "messages" or f.get("bundle_id") == MESSAGES_ID):
+            return _fail(p, "Messages is not in front: nothing was sent")
+        el = self._messages_field(f.get("pid"))
+        got = str(o.attr(el, "AXValue") or "") if el is not None else ""
+        if el is None or (sk.body and sk.body not in got) or not got.strip():
+            return _fail(p, "the message field does not hold the text any more: nothing was sent")
+        o.key("return")
+        o.wait(0.3)
+        after = str(o.attr(el, "AXValue") or "")
+        SK.sent_text()
+        return _ok(p, post="sent (the field is empty again)" if not after.strip() else
+                   "Return pressed; the field still shows text")
 
     def _wait_compose(self) -> str:
         """After Gmail's compose address was opened: wait (bounded) until the keyboard focus is in a text field
@@ -760,6 +1257,9 @@ class Hands:
         role = o.attr(el, "AXRole") if el is not None else None
         if role in TEXT_FIELD_ROLES:
             return el, ""
+        last = getattr(self, "_last_focus", None) if self.goal_steps else None
+        if last and last[0] == pid and time.monotonic() - last[2] < 30 and o.attr(last[1], "AXRole") in TEXT_FIELD_ROLES:
+            return last[1], ""   # the field this goal just clicked into: the keyboard focus is not reported there
         app = self._web_tree(pid)
         win = o.attr(app, "AXFocusedWindow") if app is not None else None
         if win is None:
@@ -789,17 +1289,31 @@ class Hands:
             o.wait(0.05)
         return el, ""
 
-    def _search_here(self, q: str) -> str:
+    def _search_here(self, q: str, host_ends: str = "") -> str:
         """Type `q` into the search field of the page in front and press Return. "" when the front app shows
         no page, the page has no search field, or the field does not take the focus (the caller then searches
-        the web as before; nothing was typed)."""
+        the web as before; nothing was typed). Why it was "" is left in self.search_miss (logged with the
+        fallback: owner, 12-18, a YouTube search went to Google and the log could not say why)."""
         o = self.ops
-        pid = (o.front() or {}).get("pid")
+        self.search_miss = ""
+        front = o.front() or {}
+        pid = front.get("pid")
         web, host = self._page(pid)
         if web is None:
+            self.search_miss = f"no web page in front ({front.get('name') or 'no front app'})"
+            return ""
+        if host_ends and not (host == host_ends or host.endswith("." + host_ends)):
+            self.search_miss = f"the page in front is {host or 'not a site'}"
             return ""
         field = self._find(web, lambda e: _is_search_field(o, e))
-        if field is None or not self._focus_in_page(pid, field, lambda e: _is_search_field(o, e)):
+        if field is None:
+            self.search_miss = f"no search field found on {host or 'the page'}"
+            return ""
+
+        def typable(e):                                    # the box itself, or the text field inside it
+            return _is_search_field(o, e) or o.attr(e, "AXRole") in TEXT_FIELD_ROLES
+        if not self._focus_in_page(pid, field, typable):
+            self.search_miss = f"the search field on {host or 'the page'} did not take the cursor"
             return ""
         if o.attr(o.focused_element(pid), "AXValue"):
             o.key("cmd-a")                                 # an earlier search is replaced, not added to
@@ -818,7 +1332,7 @@ class Hands:
         want_host = (urllib.parse.urlsplit(sk.url).hostname or "").casefold()
         pid = (o.front() or {}).get("pid")
         web, host = self._page(pid)
-        if web is None or not to or host != want_host:
+        if web is None or host != want_host:
             return ""
         button = self._find(web, lambda e: o.attr(e, "AXRole") == "AXButton" and _ax_label(o, e).strip() == "compose")
         before = o.focused_element(pid)                    # where the cursor was before the draft opened
@@ -845,6 +1359,8 @@ class Hands:
             field = self._find(web, named_to)
             if field is None or not self._focus_in_page(pid, field, named_to):
                 return "pressed Compose in the Gmail page in front; the To field did not take the cursor"
+        if not to:                                         # a blank draft: the cursor waits in To
+            return "the draft is open in the Gmail page in front, the cursor is in To"
         o.type_text(to)
         o.wait(0.2)
         if self._focus_body(pid):
@@ -1353,6 +1869,32 @@ class Hands:
         return self._live_do(lt, f"[typing] start: {lt.what}" + (f" ({lt.form.open_key})" if lt.form.open_key else ""),
                              run, dry_run)
 
+    def _lead_line(self, el, value, sel) -> str:
+        """Goal steps: "\n" when text goes at the end of a multi-line field (a note) whose text does not end in a
+        line break, so an added line does not glue onto the last one ("...62/55Apple Fifth Avenue", owner's Mac
+        12-18). "" anywhere else (then a space may be added as before)."""
+        if self.ops.attr(el, "AXRole") != "AXTextArea" or not isinstance(value, str) or not value.strip():
+            return ""
+        if sel is None or sel[1] != 0 or 2 * sel[0] < len(value.encode("utf-16-le")):
+            return ""
+        return "" if value.endswith(("\n", "\r", "\u2028", "\u2029")) else "\n"
+
+    def _caret_to_end(self, el) -> str:
+        """Goal steps: a click into a note that already has text left the caret at its start, so added text went
+        in front (owner's Mac 12-18). Move the caret to the end (cmd-down) unless text is selected; select all
+        still replaces. Returns a note for the step's feedback."""
+        o = self.ops
+        value = o.attr(el, "AXValue")
+        if o.attr(el, "AXRole") != "AXTextArea" or not isinstance(value, str) or not value.strip():
+            return ""
+        sel = o.selection(el)
+        if sel is not None and sel[1] > 0:
+            return ""
+        if sel is not None and 2 * sel[0] >= len(value.encode("utf-16-le")):
+            return "; the caret is at the end of the text"
+        o.key("cmd-down")
+        return "; caret moved to the end of the text (select all first to replace it)"
+
     def _lead_space(self, pid, el, sel, guess: bool = True) -> str:
         """" " when the text before the caret does not end in whitespace (two separate commands must not run
         together: "...snackshello"); "" at the start of the field or after whitespace. If the field does not say
@@ -1684,3 +2226,112 @@ def find_folder(name: str, home: str | None = None) -> str | None:
         except OSError:
             continue
     return None
+
+
+LIST_ITEM_ROLES = {"text field", "row", "cell", "static text", "image", "AXTextField", "AXRow", "AXCell",
+                   "AXStaticText", "AXImage"}
+
+
+def _list_row(ops, el, levels: int = 3):
+    """The AXRow an element is (or sits in, up to `levels` parents up), else None."""
+    cur = el
+    for _ in range(levels + 1):
+        if cur is None:
+            return None
+        if ops.attr(cur, "AXRole") == "AXRow":
+            return cur
+        cur = ops.attr(cur, "AXParent")
+    return None
+
+
+def _in_web(ops, el, levels: int = 160) -> bool:
+    """Is the element inside a web area (a browser page, an Electron app)? Gmail's compose fields sit deeper
+    than 30 levels (owner's Mac 12-18: the Subject was not seen as a web field, so an AX insert that the page
+    never shows was used, 6 times)."""
+    if el is not None and ops.attr(el, "AXRole") == "AXWebArea":
+        return True
+    cur = el
+    for _ in range(levels):
+        cur = ops.attr(cur, "AXParent") if cur is not None else None
+        if cur is None:
+            return False
+        if ops.attr(cur, "AXRole") == "AXWebArea":
+            return True
+    return False
+
+
+def _editable_text(ops, el) -> bool:
+    """A real typing field inside a row (a reminder's title) rather than a file name label: it says so, or it
+    already holds the keyboard focus."""
+    return bool(ops.attr(el, "AXEditable")) or bool(ops.attr(el, "AXFocused"))
+
+
+VALUE_ROLES = {"slider", "stepper", "incrementor", "date field", "AXSlider", "AXIncrementor", "AXStepper",
+               "AXDateTimeArea"}
+DATE_ROLES = {"AXDateTimeArea"}
+
+
+_MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
+                                              "nov", "dec"))}
+
+
+def _date_value(cur, text: str):
+    """The picker's new datetime for `text` ("2 pm", "2:30pm", "14:00", "noon", "dec 23", "12/23/2026",
+    "2026-12-23"), keeping the other part of the current value (an NSDate or a datetime); None when the text
+    reads as neither."""
+    import datetime as dt
+    if hasattr(cur, "timeIntervalSince1970"):
+        cur = dt.datetime.fromtimestamp(float(cur.timeIntervalSince1970()))
+    if not isinstance(cur, dt.datetime):
+        return None
+    t = " ".join(str(text or "").lower().replace(".", "").split())
+    if t in ("noon", "midday"):
+        return cur.replace(hour=12, minute=0, second=0, microsecond=0)
+    if t == "midnight":
+        return cur.replace(hour=0, minute=0, second=0, microsecond=0)
+    m = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm|a|p)?", t)
+    if m and (m.group(2) or m.group(3)):
+        h, mi = int(m.group(1)), int(m.group(2) or 0)
+        ap = m.group(3)
+        if ap and h == 12:
+            h = 0
+        if ap and ap.startswith("p"):
+            h += 12
+        if h < 24 and mi < 60:
+            return cur.replace(hour=h, minute=mi, second=0, microsecond=0)
+        return None
+    try:
+        m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", t)
+        if m:
+            return cur.replace(year=int(m.group(1)), month=int(m.group(2)), day=int(m.group(3)))
+        m = re.fullmatch(r"(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?", t)
+        if m:
+            y = int(m.group(3)) if m.group(3) else cur.year
+            return cur.replace(year=y + 2000 if y < 100 else y, month=int(m.group(1)), day=int(m.group(2)))
+        m = re.fullmatch(r"([a-z]{3})[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?", t)
+        if m and m.group(1) in _MONTHS:
+            return cur.replace(year=int(m.group(3) or cur.year), month=_MONTHS[m.group(1)], day=int(m.group(2)))
+    except ValueError:
+        return None
+    return None
+
+
+def _nsdate(d):
+    from Foundation import NSDate
+    return NSDate.dateWithTimeIntervalSince1970_(d.timestamp())
+
+
+def _same_minute(got, want) -> bool:
+    import datetime as dt
+    if hasattr(got, "timeIntervalSince1970"):
+        got = dt.datetime.fromtimestamp(float(got.timeIntervalSince1970()))
+    return isinstance(got, dt.datetime) and got.replace(second=0, microsecond=0) == want.replace(second=0, microsecond=0)
+
+
+def _number(v):
+    """'25' / '25 minutes' / '1.5' -> the number, else None."""
+    m = re.match(r"\s*(-?\d+(?:\.\d+)?)\b", str(v or ""))
+    if not m:
+        return None
+    x = float(m.group(1))
+    return int(x) if x.is_integer() else x

@@ -185,3 +185,11 @@ def test_machine_parsers_and_facts():
     facts = machine.machine_facts(with_torch=False)
     assert facts["python"] and facts["logical_cores"] >= 1 and machine.peak_rss_mb() > 1
     assert not {"hostname", "node", "user", "serial"} & set(facts)     # nothing that names the owner
+
+
+def test_scan_apps_never_lists_opendive_itself(tmp_path):
+    """"open clod" once picked OpenDive itself and waited 10 s for it to come to the front (12-17)."""
+    for n in ("OpenDive", "Claude"):
+        (tmp_path / f"{n}.app").mkdir()
+    names = [a["name"] for a in scan_apps([(str(tmp_path), "/Applications")], read_bundle_ids=False)]
+    assert names == ["Claude"]

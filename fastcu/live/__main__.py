@@ -36,8 +36,8 @@ DEFAULT_POLICY = "whenbig"             # the owner's choice: change here (or --p
 POLICIES = ("whenbig", "endsignal", "old")   # "old" = "endsignal" (the name used before)
 
 
-def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="python -m fastcu.live", description=__doc__,
+def build_parser(prog: str = "python -m fastcu.live", description: str | None = None) -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog=prog, description=description or __doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--execute", action="store_true",
                     help="really act (default without --ui: dry run, nothing is done; with --ui acting is the default)")
@@ -154,25 +154,34 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the macOS interface (docs/ui.md): a small capsule while listening, the target ring, a "
                          "menu-bar item. It ACTS by default (settings ui.mode; risky actions always ask); "
                          "--show-me starts in Show me (dry run)")
-    ap.add_argument("--ui-shortcut", default="ctrl-opt-space",
-                    help="--ui: the key that starts listening (and stops everything while active)")
+    ap.add_argument("--ui-shortcut", default=None,
+                    help="--ui: the key that starts listening (and stops everything while active); default: the "
+                         "settings' ui.shortcut (ctrl-opt-space; Settings > Shortcuts changes it)")
     ap.add_argument("--ui-listen", action="store_true",
                     help="--ui: start listening at launch (as if the shortcut was pressed); with --voice-file the "
                          "file plays through the interface (a test of the voice path without a microphone)")
     ap.add_argument("--ui-keep-warm", type=float, default=180.0, metavar="S",
                     help="--ui: warm the 2B up whenever it has not run for S seconds, so macOS keeps its weights in "
                          "memory (one ~0.3 s call; 0: off; default 180)")
-    ap.add_argument("--ui-type-shortcut", default="ctrl-opt-t",
+    ap.add_argument("--ui-type-shortcut", default=None,
                     help="--ui: the second key, which opens the capsule's text field for a typed command "
-                         "(default ctrl-opt-t; 'none': no such key, click the capsule or use the menu)")
-    ap.add_argument("--ui-hold", default="ctrl-opt",
+                         "(default: the settings' ui.type_shortcut, ctrl-opt-t; 'none': no such key)")
+    ap.add_argument("--ui-hold", default=None,
                     help="--ui: modifier keys that listen only while they are held alone, and end the command when "
-                         "let go (default ctrl-opt; 'none': off)")
+                         "let go (default: the settings' ui.hold, ctrl-opt; 'none': off)")
     ap.add_argument("--settings", metavar="PATH", default=None,
                     help="fastcu settings file (default: $FASTCU_SETTINGS, else ~/.config/fastcu/settings.toml; "
                          "docs/handoff.md)")
     ap.add_argument("--set", metavar="KEY=VALUE", action="append", default=[], dest="set_",
                     help="override one setting for this run, e.g. --set handoff.mode=online (repeatable)")
+    ap.add_argument("--goal", action="store_true",
+                    help="goal mode (docs/goal.md): a command handed off for planning is worked through locally, "
+                         "step by step, by the same models, when the online hand-off is not on (on by default: "
+                         "settings goal.on)")
+    ap.add_argument("--no-goal", action="store_true", help="goal mode off for this run (overrides goal.on)")
+    ap.add_argument("--goal-adapter", default=None,
+                    help="the 2B adapter for goal-mode steps (settings goal.adapter; default runs/goal-r2 when it "
+                         "exists); one-step commands keep --big's adapter. 'none' turns it off")
     ap.add_argument("--local-only", action="store_true",
                     help="hand-offs stay local for this run whatever the settings say (nothing is sent online)")
     ap.add_argument("--memory", metavar="PATH", nargs="?", const="", default=None,
@@ -200,12 +209,51 @@ def make_handoff(a, extra_stop=None, env=None):
 
 
 def ui_mode(a, values: dict) -> str:
-    """The interface's start mode: --show-me > --execute > the settings' ui.mode (default "act")."""
+    """The interface's start mode: "show" only with --show-me (development); otherwise it acts. The settings'
+    ui.mode is no longer read ("it always acts"), so an old "show" in a file can't stop it."""
     if a.show_me:
         return "show"
-    if a.execute:
-        return "act"
-    return values.get("ui.mode", "act")
+    return "act"
+
+
+def ui_keys(a, values: dict) -> dict:
+    """The interface's shortcuts: the flags, else the settings (Settings > Shortcuts writes those)."""
+    def off(v):
+        return "" if str(v or "").lower() in ("", "none", "off") else str(v)
+    return {"shortcut": off(a.ui_shortcut or values.get("ui.shortcut")) or "ctrl-opt-space",
+            "type_shortcut": off(a.ui_type_shortcut if a.ui_type_shortcut is not None else values.get("ui.type_shortcut")),
+            "hold": off(a.ui_hold if a.ui_hold is not None else values.get("ui.hold"))}
+
+
+def make_prefs(a, engine, handoff, voice, actions=None):
+    """The Settings window's state and commands (fastcu/ui/prefs.py) for this run."""
+    from ..ui import prefs as P
+    try:
+        from .. import __version__ as version
+    except ImportError:
+        version = ""
+    prefs = P.Prefs(path=a.settings, handoff=handoff, engine=engine, speech=getattr(voice, "speech", None),
+                    actions=actions, info={"version": version or "research preview", "pair": a.pair or ""})
+    if a.ui_listen or a.voice_file:                  # a scripted run: no welcome window over the test
+        prefs.first_run = False
+    return prefs
+
+
+def make_jev(local, values: dict):
+    """The "which" step: Kinglet's 2B, or Jev (TypeSafe, cloud) when actions.model is "jev" (fastcu/live/jev.py).
+    Always wrapped, so Settings can switch it while OpenDive runs; the 2B stays loaded for the fall-back."""
+    from .. import keychain as K
+    from . import jev as J
+
+    def read_key():
+        return K.key(K.TYPESAFE_KEY)[0]
+    w = J.JevWhich(local, use=values.get("actions.model") == "jev", read_key=read_key,
+                   log=lambda s: print(s, file=sys.stderr))
+    w.client.model = values.get("actions.jev_model") or J.DEFAULT_MODEL
+    if w.use:
+        print("computer use: Jev (TypeSafe, cloud): the words heard and the on-screen action labels are sent"
+              if w.has_key() else "computer use: Jev chosen but no TypeSafe key saved: Kinglet answers", file=sys.stderr)
+    return w
 
 
 def handoff_line(ho) -> str:
@@ -213,6 +261,13 @@ def handoff_line(ho) -> str:
     if st["mode"] == "online":
         return f"hand-off: online ({st['label']}): screenshots, the front app's name and the command are sent"
     return "hand-off: local only (nothing is sent online)" + (f"; {ho.startup_note}" if ho.startup_note else "")
+
+
+def jev_of(big):
+    """The JevWhich inside the (possibly observed) big model, or None."""
+    from .jev import JevWhich
+    inner = getattr(big, "_big", big)
+    return inner if isinstance(inner, JevWhich) else None
 
 
 class NoBig:
@@ -226,8 +281,8 @@ class NoBig:
         return self.small.score(context, pending)
 
 
-def main(argv=None) -> int:
-    a = build_parser().parse_args(argv)
+def main(argv=None, prog: str | None = None, description: str | None = None) -> int:
+    a = (build_parser(prog, description) if prog else build_parser()).parse_args(argv)
     from . import trace as TR
     if a.summarize:
         print(json.dumps(TR.summarize(TR.read(a.summarize)), indent=1))
@@ -248,7 +303,7 @@ def main(argv=None) -> int:
     voice = None
     if a.voice or a.voice_file:
         try:
-            voice = make_voice_source(a)
+            voice = make_voice_source(a, handoff.values)
         except Exception as e:
             from .voice import VoiceUnavailable
             if not isinstance(e, (VoiceUnavailable, ValueError, OSError)):
@@ -345,6 +400,7 @@ def main(argv=None) -> int:
             merged = big.merged
             print(f"2B loaded in {big.load_s:.1f} s ({'merged' if merged else 'adapter'}); warm-up "
                   f"{big.warm_up():.0f} ms", file=sys.stderr)
+            big = make_jev(big, handoff.values)
     except B.BrainError as e:
         print(f"cannot load the models: {e}", file=sys.stderr)
         return 2
@@ -406,7 +462,8 @@ def main(argv=None) -> int:
             if eyes.allowed():
                 hands.see = eyes
             else:
-                why = "Screen Recording is not allowed for this terminal (nothing was asked for)"
+                who = "OpenDive" if os.environ.get("OPENDIVE_APP") else "this terminal"
+                why = f"Screen Recording is not on for {who} (nothing was asked for)"
         except Exception as e:                       # no Vision, no numpy: the accessibility tree alone
             why = f"{type(e).__name__}: {e}"
         print("eyes: " + ("on (Spotify's window is looked at in memory; nothing is saved or sent)"
@@ -449,6 +506,43 @@ def main(argv=None) -> int:
     sess = Session(policy, capturer, hands, trace=trace, ask=ask, dry_run=dry_run,
                    stop_words=(a.stop_word,), settle_s=a.settle, small=small, events=events, observer=ui,
                    handoff=handoff)
+    gv = getattr(handoff, "values", None) or {}
+    if not a.no_goal and (a.goal or gv.get("goal.on", True)):
+        from ..goal.live import GoalMode
+        from ..goal.pickers import picker_of
+        try:
+            from .. import keychain as K
+            jev_key = bool(K.key(K.TYPESAFE_KEY)[0])
+        except Exception:                              # noqa: BLE001
+            jev_key = False
+        # the picker with Reasoning off (auto: Jev with a key when it picks one-step actions, else Kinglet); with
+        # Reasoning on, hand-offs run in goal mode with the reasoning model picking (Session._handed_off)
+        gp = picker_of(gv, handoff_ready=False, jev_key=jev_key)
+        online = (gv.get("goal.picker") or "auto") in ("auto", "handoff")
+        if gp == "handoff":
+            gp = picker_of({**gv, "goal.picker": "auto"}, jev_key=jev_key)
+        ga = a.goal_adapter or gv.get("goal.adapter")
+        if not ga:                          # the registered goal adapter (pairs.py GOAL_ADAPTERS): fetched + sha256-checked
+            ga = B.GOAL_ADAPTER
+            if not a.no_fetch:
+                from . import weights as WT
+                try:
+                    WT.ensure(WT.DEFAULT_GOAL, log=lambda m: print(m, file=sys.stderr))
+                except WT.WeightsError as e:
+                    print(f"goal mode: no goal adapter ({e}); steps use the one-step adapter", file=sys.stderr)
+            if not os.path.isfile(os.path.join(ga, "adapter_model.safetensors")):
+                ga = None
+        ga = None if ga in ("none", "") else ga
+        try:
+            sess.goal_ctl = GoalMode(small, big, filler=filler, picker=gp, values=gv, online=online, goal_adapter=ga)
+            if ga:
+                print(f"goal mode: steps use the goal adapter {ga}", file=sys.stderr)
+        except Exception as e:                         # no key / no SDK for the chosen picker: Kinglet picks
+            print(f"goal mode: {gp} can't be used ({e}); Kinglet picks the steps", file=sys.stderr)
+            gp, sess.goal_ctl = "kinglet", GoalMode(small, big, filler=filler, online=online)
+        print(f"goal mode: on, steps picked by {gp} with Reasoning off"
+              + (", by the reasoning model with Reasoning on" if online else ""),
+              file=sys.stderr)
     mode = ("EXECUTE" if not dry_run else "SHOW ME (dry run; the menu's Act switches)" if a.ui
             else "DRY RUN (nothing is done; --execute to act)")
     how = (f"policy whenbig: {settings.describe()}, 2B {'async' if asynchronous else 'sync'}" if whenbig
@@ -463,9 +557,10 @@ def main(argv=None) -> int:
         engine = Engine(sess, ui, voice=voice, screen_off=screen_off)
         engine.listen_at_start = a.ui_listen
         engine.keep_warm_s = a.ui_keep_warm
-        return UI.run(engine, ui_out, shortcut=a.ui_shortcut,
-                      type_shortcut="" if a.ui_type_shortcut.lower() in ("", "none", "off") else a.ui_type_shortcut,
-                      hold="" if a.ui_hold.lower() in ("", "none", "off") else a.ui_hold)
+        keys = ui_keys(a, handoff.values)
+        prefs = make_prefs(a, engine, handoff, voice, actions=jev_of(big))
+        prefs.goal_started = getattr(sess, "goal_ctl", None) is not None
+        return UI.run(engine, ui_out, prefs=prefs, **keys)
     source = voice or keyboard or LineSource(sys.stdin, wps=a.wps)
     if voice is not None:
         print("listening: speak a command, pause to end it; Ctrl-C drops everything pending", file=sys.stderr)
@@ -477,7 +572,7 @@ def main(argv=None) -> int:
     return 0
 
 
-def make_voice_source(a):
+def make_voice_source(a, values: dict | None = None):
     """The voice SpeechSource from the CLI flags (raises voice.VoiceUnavailable with an install hint).
     None after --mic-device list."""
     from . import voice as V
@@ -492,14 +587,39 @@ def make_voice_source(a):
     else:
         V.MicInput.check()                  # before the model loads: fail fast without sounddevice
         audio = V.MicInput(device=a.mic_device, log=lambda s: print(s, file=sys.stderr))
-    rec = V.EarlybirdRecognizer(a.earlybird or V.DEFAULT_MODEL, threads=a.voice_threads)
-    t = time_mod.perf_counter()
-    rec.load()
-    ms = rec.warm_up()
-    print(f"voice: Earlybird loaded in {time_mod.perf_counter() - t:.1f} s (warm-up {ms:.0f} ms per 80 ms step); commit "
-          f"{a.commit or V.DEFAULT_COMMIT} ({rule.name}), end of speech after {a.eos_ms} ms; input "
-          f"{a.voice_file or 'microphone ' + str(a.mic_device or '(default)')}", file=sys.stderr)
+    values = values or {}
+    from . import parakeet as PK
+    from ..ui.prefs import SpeechControl
+    from ..settings import PARAKEET_WEIGHTS
+    log = lambda s: print(s, file=sys.stderr)        # noqa: E731
+
+    def build(name: str, vals: dict, progress=None):
+        """A loaded, warmed-up recogniser: "earlybird" or "parakeet" (slow: seconds; Parakeet's first time downloads,
+        reporting progress(done, total) bytes)."""
+        t = time_mod.perf_counter()
+        if name == "parakeet":
+            r = PK.ParakeetRecognizer(vals.get("speech.parakeet") or PARAKEET_WEIGHTS).load(on_progress=progress)
+        else:
+            r = V.EarlybirdRecognizer(a.earlybird or V.DEFAULT_MODEL, threads=a.voice_threads)
+            r.load()
+        ms = r.warm_up()
+        log(f"voice: {name.capitalize()} loaded in {time_mod.perf_counter() - t:.1f} s (warm-up {ms:.0f} ms per 80 ms step)")
+        return r
+
+    want = values.get("speech.model", "earlybird")
+    name = want
+    try:
+        first = build(want, values)
+    except V.VoiceUnavailable as e:
+        if want == "earlybird":
+            raise
+        log(f"voice: {e}; using Earlybird")
+        name, first = "earlybird", build("earlybird", values)
+    rec = PK.SwitchRecognizer(first, name)
+    log(f"voice: commit {a.commit or V.DEFAULT_COMMIT} ({rule.name}), end of speech after {a.eos_ms} ms; input "
+        f"{a.voice_file or 'microphone ' + str(a.mic_device or '(default)')}")
     src = V.VoiceSource(audio, rec, rule=rule, eos_ms=a.eos_ms, log=lambda s: print(s, file=sys.stderr))
+    src.speech = SpeechControl(rec, build, log=log)     # Settings > Models switches it between utterances
     if a.voice_save is not None:
         src.recordings = V.Recordings(a.voice_save or None, info={"model": getattr(rec, "model", "")},
                                       log=src.log)

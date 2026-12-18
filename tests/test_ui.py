@@ -519,14 +519,22 @@ def test_ui_starts_in_act_unless_told_otherwise():
     ap = cli.build_parser()
     assert cli.ui_mode(ap.parse_args(["--ui"]), {"ui.mode": "act"}) == "act"            # the app acts by default
     assert cli.ui_mode(ap.parse_args(["--ui"]), {}) == "act"
-    assert cli.ui_mode(ap.parse_args(["--ui"]), {"ui.mode": "show"}) == "show"          # the settings
+    assert cli.ui_mode(ap.parse_args(["--ui"]), {"ui.mode": "show"}) == "act"           # no longer a setting: it always acts
     assert cli.ui_mode(ap.parse_args(["--ui", "--execute"]), {"ui.mode": "show"}) == "act"
     assert cli.ui_mode(ap.parse_args(["--ui", "--show-me"]), {"ui.mode": "act"}) == "show"
     assert cli.ui_mode(ap.parse_args(["--ui", "--show-me", "--execute"]), {"ui.mode": "act"}) == "show"   # the safer one
     # without --ui nothing changed: the REPL is a dry run unless --execute (ui.mode is not read there)
     src = open(cli.__file__).read()
     assert 'dry_run = (ui_mode(a, handoff.values) != "act") if a.ui else not a.execute' in src
-    assert ap.parse_args([]).execute is False and ap.parse_args(["--ui"]).ui_type_shortcut == "ctrl-opt-t"
+    assert ap.parse_args([]).execute is False and ap.parse_args(["--ui"]).ui_type_shortcut is None
+    # the shortcuts: the flags, else the settings (Settings > Shortcuts), with the settings' defaults
+    from fastcu import settings as S
+    d = S.load(None, env={"FASTCU_SETTINGS": "/nonexistent/s.toml"}).values
+    assert cli.ui_keys(ap.parse_args(["--ui"]), d) == {"shortcut": "ctrl-opt-space", "type_shortcut": "ctrl-opt-t",
+                                                       "hold": "ctrl-opt"}
+    assert cli.ui_keys(ap.parse_args(["--ui", "--ui-hold", "none"]), {**d, "ui.type_shortcut": "none"}) == {
+        "shortcut": "ctrl-opt-space", "type_shortcut": "", "hold": ""}
+    assert cli.ui_keys(ap.parse_args(["--ui", "--ui-shortcut", "cmd-shift-l"]), d)["shortcut"] == "cmd-shift-l"
 
 
 def test_import_fastcu_ui_on_linux_does_not_need_appkit():

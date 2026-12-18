@@ -1,0 +1,101 @@
+# Build OpenDive.app on GitHub's Apple Silicon runners (packaging/macos/README.md, "Releasing from CI").
+# Without the signing secrets it builds an ad-hoc signed app (a check that the build works). With them it
+# signs with Developer ID, notarizes, checks a clean install from the DMG itself (HF_TOKEN), and puts the DMG
+# on a DRAFT release: v<version> for a v* tag, v<version>-build<run> when started by hand. Nothing is
+# published: a person publishes a draft on GitHub.
+name: macOS app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      HAS_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' && secrets.NOTARY_KEY != '' }}
+      HAS_HF: ${{ secrets.HF_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Import the Developer ID certificate
+        if: env.HAS_SIGNING == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+
+      - name: Notary key
+        if: env.HAS_SIGNING == 'true'
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+        run: |
+          echo "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          echo "NOTARY_KEY_PATH=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+
+      - name: Release (signed, notarized DMG)
+        if: env.HAS_SIGNING == 'true'
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: packaging/macos/release.sh
+
+      - name: Build (ad-hoc signed, no secrets)
+        if: env.HAS_SIGNING != 'true'
+        run: |
+          packaging/macos/build.sh
+          packaging/macos/make_dmg.sh
+
+      - name: Clean install from the DMG (fresh download, every model file read)
+        # without an HF_TOKEN secret (the public repo, weights public) it downloads as any user would
+        if: env.HAS_SIGNING == 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          [ -n "$HF_TOKEN" ] || unset HF_TOKEN
+          DMG="$(ls dist/OpenDive-*.dmg)"
+          MNT="$RUNNER_TEMP/dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$DMG"
+          ditto "$MNT/OpenDive.app" "$RUNNER_TEMP/OpenDive.app"
+          hdiutil detach "$MNT"
+          spctl --assess --type execute --verbose "$RUNNER_TEMP/OpenDive.app"
+          "$RUNNER_TEMP/OpenDive.app/Contents/MacOS/OpenDive" --help > /dev/null
+          "$RUNNER_TEMP/OpenDive.app/Contents/Resources/python/bin/python3" -I packaging/macos/clean_install_check.py \
+            "$RUNNER_TEMP/clean" --light --small-device cpu
+          rm -rf "$RUNNER_TEMP/clean"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenDive-dmg
+          path: dist/OpenDive-*.dmg*
+          retention-days: 14
+
+      - name: Draft release
+        if: env.HAS_SIGNING == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' opendive/__init__.py)"   # the comment after it is not part of it
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then TAG="$GITHUB_REF_NAME"; PRE=""
+          else TAG="v$VERSION-build$GITHUB_RUN_NUMBER"; PRE="--prerelease"; fi
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft $PRE --target "$GITHUB_SHA" \
+            --title "OpenDive $TAG" --notes "Built from $GITHUB_SHA by run $GITHUB_RUN_ID (notarized)."
+          gh release upload "$TAG" dist/OpenDive-*.dmg dist/OpenDive-*.dmg.sha256 --clobber
+          echo "Draft release $TAG: $(gh release view "$TAG" --json url -q .url)" >> "$GITHUB_STEP_SUMMARY"

@@ -81,7 +81,7 @@
   function brief(s) { var i = s.lastIndexOf(" › "); return i >= 0 ? s.slice(i + 3) : lower(s); }   // "Choose Finder › Empty Trash…"
   function clip(s, n) { s = String(s || ""); return s.length <= n ? s : s.slice(0, n - 1).replace(/\s+$/, "") + "…"; }
   var MSG_MS = 3000, MSG_MIN_MS = 1400, MSG_BEAT_MS = 1400, HIDE_MS = 260, CAPTION_HOLD_MS = 1600;
-  var LOCAL_NOTE = "Needs the online agent. Local only is on.";
+  var LOCAL_NOTE = "This needs an online model. Turn on hand-off in Settings.";
   var AGENT_END = { done: "Done", shown: "Shown, nothing done", stopped: "Stopped", declined: "Cancelled",
                     limit: "Stopped at the limit", refused: "The model declined", max_tokens: "Answer cut off",
                     failed: "Couldn’t finish" };
@@ -168,7 +168,7 @@
     });
     var r = { width: root.offsetWidth, height: root.offsetHeight };
     fastcu.send({ cmd: "layout", width: Math.ceil(r.width), height: Math.ceil(r.height), surfaces: this.shown ? surfaces : [],
-                  visible: this.shown });
+                  visible: this.shown, fading: !!(this.shown && this.hideTask) });
   };
 
   HUD.prototype.reportFocus = function (on) {
@@ -386,7 +386,7 @@
       if (!e.removed || !act) return;
       var m = a && a.result && a.result.status === "declined" ? this.findMsg("declined:" + e.action) : null;
       if (m) { m.sub = "the typed text was removed"; if (m === this.msg) this.renderMsg(); }
-      else this.message("Took back the typed text");
+      // otherwise nothing to say: taking back its own text (a hand-off, a new reading) is housekeeping
     }
   };
 
@@ -436,7 +436,7 @@
   // (the status the engine sends right after hello is not an answer to anything: silent).
   HUD.prototype.on_handoff_mode = function (e) {
     this.route = e;
-    if (fastcu.now() - (this.helloAt === undefined ? -1e9 : this.helloAt) < 250) return;
+    if (e.quiet || fastcu.now() - (this.helloAt === undefined ? -1e9 : this.helloAt) < 250) return;   // quiet: changed in Settings
     if (e.mode === "local" && !e.available && e.why) this.message("Staying local", { sub: e.why, key: "route" });
   };
 
@@ -538,10 +538,12 @@
     // on screen or not
     var want = this.wanted();
     if (want) {
+      var wasFading = !!this.hideTask;
       fastcu.cancel(this.hideTask);
       this.hideTask = null;
       this.root.setAttribute("data-visible", "true");
       if (!this.shown) { this.shown = true; this.reportLayout(); }
+      else if (wasFading) this.reportLayout();   // back before it was gone: the shell's panel fades back in
     } else if (this.shown && !this.hideTask) {
       this.root.setAttribute("data-visible", "false");
       this.hideTask = fastcu.later(HIDE_MS, function () {
@@ -551,6 +553,7 @@
         self.clearWords();
         self.reportLayout();
       });
+      this.reportLayout();                     // fading: the shell fades its material and shadow with the capsule
     }
   };
 

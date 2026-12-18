@@ -101,6 +101,86 @@ class BigWorker:
 _EOF = object()
 
 
+class _HoldOver:
+    """Posted by the hold timer: the words a slot command waited for did not come."""
+    def __init__(self, token: int):
+        self.token = token
+
+
+# A command that is only the words before a slot ("type in", "search for") and then a pause: the slot comes in
+# the next breath (owner, 12-17: "type in" ... "how's it going" became two commands). The command is held open
+# for HOLD_S instead of ending; anything said in that time is its slot. Nothing else waits longer.
+SLOT_OPENERS = frozenset(tuple(p.split()) for p in (
+    "type", "type in", "type out", "type that", "write", "write in", "write out", "enter",
+    "search", "search for", "search the web for", "search google for", "google", "look up", "look for",
+    "find", "play", "go to", "text", "message", "send a message to", "send a text to", "tell", "remind me to",
+    "new note", "make a note", "note"))
+HOLD_S = 3.0
+# A command that starts with a connective right after a command that did nothing is the rest of a sentence a pause
+# split (owner, 12-18: "fine good italian restaurant sneer" / "and me" / "knee" all @none, then "and put it in a
+# note" picked Terminal's Shell > Export Text As...). On its own it may not pick a menu item or a system action.
+CONNECTIVES = frozenset(("and", "then", "also", "plus"))
+FOLLOW_S = 5.0
+# A spoken yes to a confirmation (owner, 12-18: "Can I verbally confirm?"); anything else is no. "confirmed" and
+# Earlybird's "conferent" for "confirm" (heard on his Mac) count; "do" / "go" only start "do it" / "go ahead".
+YES_WORDS = frozenset(("y", "yes", "yeah", "yep", "yup", "sure", "okay", "ok", "confirm", "confirmed", "conferent",
+                       "do", "go"))
+YES_PAIRS = frozenset((("do", "it"), ("go", "ahead"), ("yes", "please"), ("okay", "sure")))
+GENERIC_KINDS = frozenset(("menu", "system"))
+NOISE_LEAD = frozenset(("and", "then", "now", "please", "ok", "okay", "so", "also", "um", "uh", "mm", "hmm", "hm",
+                        "ah", "oh", "er", "erm", "eh", "huh", "yeah", "yep", "well"))
+
+
+def _plain(words) -> list[str]:
+    return [w for w in re.sub(r"[^a-z0-9' ]", " ", " ".join(str(x) for x in words).lower()).split()]
+
+
+# A command cut at a pause after a lone verb or a word that needs more (owner, 12-18: "draft an email to sam"
+# became "Nothing does draft" + "Nothing does an email to sam"): held open like a slot opener.
+LONE_VERBS = frozenset(("draft", "compose", "email", "send", "open", "launch", "start", "create", "make", "reply",
+                        "forward", "call", "show", "switch", "turn", "set", "add", "put", "copy", "move", "close",
+                        "quit", "go", "find", "look", "check", "summarize", "book", "schedule", "remind", "write",
+                        "text", "message", "tell", "ask", "search", "play", "type", "new"))
+DANGLING = frozenset(("to", "for", "a", "an", "the", "my", "your", "into", "with", "about", "called", "named",
+                      "saying", "and", "then", "of", "from", "at", "is"))   # never "on", "in", "up", "that": they end commands
+HOLDS = 3                                       # at most this many held pauses in one command
+# A pause whose end decision is "nothing on this screen does it" (the models' own verdict, not a word list): the
+# person may not be done ("draft" ... "an email to sam"). The command stays open this long; words said in that
+# time join it and the step is decided again with all of them. Only commands that would do nothing wait, so
+# nothing that acts is ever later. Not while the hold keys are down (the release is the end).
+NONE_HOLD_S = 2.5
+
+
+def slot_opener(pending: str) -> bool:
+    """The command so far is only a slot command's opening words ("type in", "and search for"), a lone verb
+    ("draft", "open"), ends with a word that needs more ("draft an email to", "open the"), or could still become
+    a mail / text command (fastcu.skills.holding). Complete commands are never held."""
+    ws = _plain([pending])
+    while ws and ws[0] in NOISE_LEAD:
+        ws = ws[1:]
+    if not ws:
+        return False
+    if tuple(ws) in SLOT_OPENERS or (len(ws) == 1 and ws[0] in LONE_VERBS) or ws[-1] in DANGLING:
+        return True
+    try:
+        return SK.partial(ws)
+    except Exception:                            # noqa: BLE001 - a rule's error never holds a command
+        return False
+
+
+def noise(pending: str) -> bool:
+    """A whole command that is no command: only fillers, or one or two letters ("m", "mm"; a stray "m" quit
+    Messages on the owner's Mac, 12-17)."""
+    ws = _plain([pending])
+    real = [w for w in ws if w not in NOISE_LEAD]
+    return bool(ws) and (not real or (len(real) == 1 and len(real[0]) <= 2 and real[0] not in ("go", "up")))
+
+
+@dataclass
+class _NoneHoldOver:
+    token: int
+
+
 class _Observed:
     """The trace, also handed to an observer (the interface, fastcu.ui.engine): every record as it is
     logged, with the session. Everything else is the trace's own."""
@@ -179,6 +259,18 @@ class Session:
         self.done_n = 0                          # how many of them belong to steps that are finished
         self.memo: tuple[str, list] | None = None   # "remember ..." / "forget ...": (which, the command's words)
         self.dot: str | None = None              # a known site just opened at its name: "dot com" after it is dropped
+        self.goal_ctl = None                     # fastcu.goal.live.GoalMode or None: local goal mode for hand-offs
+        self.acted: list[str] = []               # this command's actions, as goal mode's history reads them
+        self.steps: list[str] = []               # this command's step answers (a connective starts a step)
+        self.missed: list[str] = []              # steps that ended "nothing on this screen does ..."
+        self.hold_used = False                   # this command is held open at a pause now (slot_opener)
+        self.holds = 0                           # held pauses in this command so far (at most HOLDS)
+        self.none_held: Decision | None = None   # an end decision of "nothing does it", held open (NONE_HOLD_S)
+        self.rejoined = False                    # this command's first cut at a connective was undone
+        self.held_listen = False                 # the hold keys are down: only their release ends the command
+        self.hold_token = 0
+        self.carried = 0                         # words heard before the pause it was held open at
+        self.prev_nothing_t: float | None = None # when the last command ended, if it did nothing at all
 
     @property
     def asynchronous(self) -> bool:
@@ -221,6 +313,12 @@ class Session:
         """One event of the async loop (also usable step by step in tests)."""
         if isinstance(ev, BigAnswer):
             self.on_big(ev)
+        elif isinstance(ev, _HoldOver):
+            if not self.ending:
+                self._hold_over(ev)
+        elif isinstance(ev, _NoneHoldOver):
+            if not self.ending:
+                self._none_hold_over(ev)
         elif self.ending:
             self.deferred.append(ev)             # the next command starts once this one is over
         else:
@@ -260,7 +358,16 @@ class Session:
         words. Nothing is acted on later than before: early actions are untouched."""
         new, old = text.split(), list(self.heard)
         k = min(self.done_n, len(old))
-        tail = self._keep_emitted(old[k:], new[_covered(old[:k], new):])
+        c = min(self.carried, len(old))
+        if c > k:                                # held open: the final reading is of this breath's words only
+            if self.handoff is not None:
+                return
+            tail = self._keep_emitted(old[c:], new)
+            if [w.lower() for w in tail] == [w.lower() for w in old[c:]]:
+                return
+            tail = old[k:c] + tail               # the words before the pause are said again with it
+        else:
+            tail = self._keep_emitted(old[k:], new[_covered(old[:k], new):])
         if [w.lower() for w in tail] == [w.lower() for w in old[k:]]:
             return
         self.trace.log("revise", heard=" ".join(old), final=" ".join(new), kept=k)
@@ -305,6 +412,8 @@ class Session:
     def word(self, w: str, t: float | None = None) -> None:
         self._note("heard", word=str(w))
         self.heard.append(str(w))
+        if self.none_held is not None:           # the person was not done: decide again with every word
+            self._resume_held()
         if self.dot is not None:                 # "go to gmail" opened Gmail at "gmail"; "dot com" says no more
             dot, self.dot = self.dot, None
             if dot == "tld" or str(w).lower().strip(".,!?") == "dot":
@@ -370,6 +479,13 @@ class Session:
             self.trace.log("end", utterance=" ".join(self.words), ignored="only lead words")
             self._reset()                        # "... and" before a pause: no command, and nothing is said about it
             return
+        if self.handoff is None and not self.acted and not self.policy.committed and noise(self.policy.pending):
+            self.out(f"  [ignored] {self.policy.pending!r} is not a command")
+            self.trace.log("end", utterance=" ".join(self.words), ignored="noise")
+            self._reset()
+            return
+        if self._hold_open():
+            return
         if self.asynchronous:
             self.ending = True
             self._continue_end()
@@ -383,11 +499,61 @@ class Session:
                         or not self.policy.pending:
                     break
                 self._handle(self.policy.end_of_speech())
+            self._missed_to_handoff()
             if self.handoff is not None:
                 text = " ".join(self.handoff)
                 self._handed_off(text)
         self.trace.log("end", utterance=" ".join(self.words))
         self._reset()
+
+    def _missed_to_handoff(self) -> None:
+        """A command of several steps ("X and Y", "X, then Y") where a step found nothing to do on the screen
+        is a multi-step task for the reasoning agent: the whole sentence goes to it, with what the steps
+        before already did as its history (session.acted). Seen on the owner's Mac 12-18: "search youtube
+        for ... and open the latest episode", "copy the title ... and paste it into my note", "turn on dark
+        mode, then turn it back off" each split at the connective and ended with a step that did nothing."""
+        if self.handoff is not None or self.memo is not None:
+            return
+        if len(self.steps) < 2:                  # one step that holds a connective (a rejoined "X and Y")
+            if not (self.rejoined and self.missed
+                    and any(w in CONNECTIVES for w in _plain(self.missed[-1].split())[1:])):
+                return
+            self.handoff = [str(w) for w in self.heard]
+            self.out(f"  [hand-off] '{self.missed[-1]}' found nothing to do: the whole command goes to the agent")
+            self.trace.log("handoff_missed", missed=list(self.missed), steps=list(self.steps), acted=list(self.acted))
+            return
+        # only a step the person began with a connective ("and ...", "then ..."): a leftover piece after an
+        # action that fired on its own ("lower the volume" acted, "a bit" found nothing) is not a task
+        if not any(_plain(m.split()[:1]) and _plain(m.split()[:1])[0] in CONNECTIVES for m in self.missed):
+            return
+        self.handoff = [str(w) for w in self.heard]   # each word once (carried connectives are heard again)
+        self.out(f"  [hand-off] a step of this command found nothing to do ({self.missed[0]!r}): "
+                 "the whole command goes to the agent")
+        self.trace.log("handoff_missed", missed=list(self.missed), steps=list(self.steps), acted=list(self.acted))
+
+    def _hold_open(self) -> bool:
+        """At the pause after a slot command's opening words: keep the command open for HOLD_S (async runs)."""
+        if (self.events is None or self.held_listen or self.holds >= HOLDS or self.handoff is not None
+                or self.memo is not None
+                or self.policy.committed or not slot_opener(self.policy.pending)
+                or (self.hold_used and len(self.heard) <= self.carried)):   # the hold ran out: no new words
+            return False
+        self.hold_used = True
+        self.holds += 1
+        self.hold_token += 1
+        self.carried = len(self.heard)
+        tok, q = self.hold_token, self.events
+        t = threading.Timer(HOLD_S, lambda: q.put(_HoldOver(tok)))
+        t.daemon = True
+        t.start()
+        self.out(f"  [waiting] {self.policy.pending!r}: the next words go with it ({HOLD_S:.0f} s)")
+        self.trace.log("hold", pending=self.policy.pending, seconds=HOLD_S)
+        return True
+
+    def _hold_over(self, ev: _HoldOver) -> None:
+        if ev.token != self.hold_token or not self.hold_used or len(self.heard) > self.carried:
+            return                               # words came (the command goes on), or it ended already
+        self.end()
 
     def _memo_end(self) -> None:
         """The end of a "remember ..." / "forget ..." command: the owner's memory file (fastcu.memory) takes
@@ -413,8 +579,28 @@ class Session:
     def _handed_off(self, text: str) -> None:
         """The end of a command that was handed off: local (one line, nothing sent) or the online agent."""
         ho = self.handoff_ctl
+        goal = self.goal_ctl
         if ho is not None and ho.mode == "online":
+            if goal is not None and getattr(goal, "online", False):
+                # Reasoning on: goal mode's step harness, the reasoning model picking each step
+                if not ho.confirm(text, self):
+                    return
+                try:
+                    chooser = (goal.reasoning_chooser(ho, self.hands) if hasattr(goal, "reasoning_chooser")
+                               else goal.online_chooser(ho, self.hands))
+                except Exception as e:                # noqa: BLE001 - no client: the screenshot agent tries
+                    self.out(f"  [goal] the reasoning model can't pick steps ({type(e).__name__}: {e}); "
+                             "the online agent takes it")
+                    ho.run(text, self, confirmed=True)
+                    return
+                goal.run(text, self, chooser=chooser, where=f"with {ho.label}",
+                         max_steps=int(ho.values.get("handoff.max_steps", 20)),
+                         max_seconds=float(ho.values.get("handoff.max_seconds", 180.0)))
+                return
             ho.run(text, self)
+            return
+        if goal is not None:                          # local goal mode (fastcu.goal): nothing leaves the Mac
+            goal.run(text, self)                      # (Jev's cloud steps only when actions.model is jev)
             return
         if ho is None:
             self.out(f"  [hand-off] the reasoning agent would get: {text!r} (not integrated yet)")
@@ -432,10 +618,14 @@ class Session:
                 break
             ds = self.policy.end_of_speech()
             self._handle(ds)
-            if not ds:
+            if not ds or self.none_held is not None:
                 break
+        if self.none_held is not None:           # "nothing does it" held open: the next words may join it
+            self.ending = False
+            return
         if self.handoff is None and self._waiting():
             return
+        self._missed_to_handoff()
         if self.handoff is not None:
             text = " ".join(self.handoff)
             self._handed_off(text)
@@ -451,6 +641,8 @@ class Session:
         self._reset()
 
     def _reset(self) -> None:
+        did_nothing = bool(self.words) and not self.acted and self.handoff is None and self.memo is None
+        self.prev_nothing_t = time.monotonic() if did_nothing else None
         if self.live is not None:                # never left behind (the end decision normally ends it)
             self._live_cancel("the command ended without a commit")
         self.policy.reset()
@@ -459,6 +651,11 @@ class Session:
         self.memo = self.dot = None
         self.lead = True
         self.heard, self.done_n = [], 0
+        self.acted = []
+        self.steps, self.missed = [], []
+        self.hold_used, self.carried, self.holds = False, 0, 0
+        self.none_held, self.rejoined = None, False
+        self.hold_token += 1                     # a timer still running finds nothing to end
 
     # -- steps
     def _ensure_step(self) -> None:
@@ -479,14 +676,83 @@ class Session:
     def _handle(self, ds: list[Decision]) -> None:
         ends = any(d.terminal for d in ds)       # live text: the step ends in this batch, the commit sets the text
         for d in ds:
-            self.trace.log("decision", **decision_record(d))
+            rejoin = d.terminal and self._may_rejoin(d)
+            hold = not rejoin and d.terminal and self._may_hold_none(d)
+            self.trace.log("decision", **decision_record(d), **({"held": True} if hold or rejoin else {}))
             self.out(self._line(d))
+            if rejoin:
+                self._rejoin(d)
+                return                           # the rest of this batch belonged to the split: decided again
+            if hold:
+                self._hold_none(d)
+                continue
             if d.typing == "start" and self.live is None:
                 self._live_start(d)
             elif d.typing == "update" and self.live is not None and not ends:
                 self._live_update()
             if d.terminal:
                 self._finish(d)
+
+    def _may_rejoin(self, d: Decision) -> bool:
+        """A step cut at a connective that does nothing on its own ("draft" | "and email to sam": Earlybird's
+        live "and" for "an", owner's Mac 12-18; the 2B said not-yet at 0.99 there): the cut was wrong."""
+        return (d.answer == NONE and d.who != END_FLOOR_WHO and d.late == "connective" and bool(d.carry)
+                and not self.rejoined and not self.steps and not self.acted and self.handoff is None
+                and self.memo is None and self.screen is not None and not noise(d.pending))
+
+    def _rejoin(self, d: Decision) -> None:
+        """The step starts again with every word so far and no connective cut, on the same screen."""
+        self.rejoined = True
+        words, self.words = list(self.words), []
+        self.out(f"  [rejoined] {d.pending!r} does nothing on its own: '{' '.join(map(str, words))}' is one step")
+        self.trace.log("rejoined", pending=d.pending, words=[str(w) for w in words])
+        self.policy.reset()
+        self.policy.begin(self.screen.context)
+        self.policy.connectives = ()
+        for w in words:
+            self._hear(w)
+
+    def _may_hold_none(self, d: Decision) -> bool:
+        # the end floor's "not a command" too: "duplicate" | "this note" or "turn my reading" | "notes into
+        # flashcards" was floored at the pause (12-18 pause replay: 273 -> 284 of 356 blind-v1 commands right)
+        return (d.answer == NONE and d.late == "end_of_speech" and not d.carry
+                and self.asynchronous and self.events is not None and not self.held_listen
+                and not self.steps and not self.acted
+                and self.handoff is None and self.memo is None and self.none_held is None
+                and self.holds < HOLDS and not noise(d.pending))
+
+    def _hold_none(self, d: Decision) -> None:
+        self.none_held = d
+        self.holds += 1
+        self.hold_token += 1
+        self.carried = len(self.heard)
+        tok, q = self.hold_token, self.events
+        t = threading.Timer(NONE_HOLD_S, lambda: q.put(_NoneHoldOver(tok)))
+        t.daemon = True
+        t.start()
+        self.out(f"  [waiting] nothing does {d.pending!r} yet: the next words go with it ({NONE_HOLD_S:.1f} s)")
+        self.trace.log("hold", pending=d.pending, seconds=NONE_HOLD_S, why="none")
+
+    def _none_hold_over(self, ev: _NoneHoldOver) -> None:
+        d = self.none_held
+        if d is None or ev.token != self.hold_token:
+            return                               # words came (the command goes on), or it ended already
+        self.none_held = None
+        self.trace.log("decision", **decision_record(d))   # now it is the answer ("Nothing here does ...")
+        self._finish(d)
+        self.ending = True
+        self._continue_end()
+
+    def _resume_held(self) -> None:
+        """Words after a held "nothing does it": the step starts again with every word of the command."""
+        self.none_held = None
+        self.hold_token += 1
+        words, self.words = list(self.words), []
+        self.policy.reset()
+        self.screen = None
+        self.trace.log("hold_resumed", words=[str(w) for w in words])
+        for w in words:
+            self._hear(w)
 
     def _line(self, d: Decision) -> str:
         ans = "wait" if d.answer == NOT_YET else d.answer
@@ -516,6 +782,7 @@ class Session:
                           - (len(d.pending.split()) if d.answer == HANDOFF else 0))
         if self.live is not None and d.typing != "commit":
             self._live_cancel(f"the step ended with {d.answer}")
+        self.steps.append(d.answer)
         if d.answer == HANDOFF:
             self.handoff = d.pending.split() + carry
             self.out("  [hand-off] needs reasoning: the rest of the command goes to the agent")
@@ -524,6 +791,7 @@ class Session:
             self.out(f"  [ignored] '{d.pending}' is not a command")
         elif d.answer == NONE:
             self.out(f"  [none] nothing on this screen does '{d.pending}'")
+            self.missed.append(d.pending)
         elif self.live is not None and self.live.mode != H.PREVIEW:
             self._live_commit(d)
         elif self.live is None and self._live_only(d):
@@ -555,11 +823,22 @@ class Session:
                "word_to_action_ms": None if t is None else round((now - t) * 1000, 1)}
         self.trace.log("fire", **rec)
 
+    def split_rest(self) -> bool:
+        """This command starts with a connective and the one before it ended moments ago having done nothing."""
+        first = _plain(self.words[:1])
+        return (bool(first) and first[0] in CONNECTIVES and self.prev_nothing_t is not None
+                and time.monotonic() - self.prev_nothing_t <= FOLLOW_S)
+
     def _act(self, d: Decision, retried: bool = False) -> None:
-        if not retried:
-            self._fire_record(d)
         screen = self.screen
         cand = screen.candidate(d.answer)
+        if getattr(cand, "kind", None) in GENERIC_KINDS and not self.acted and self.split_rest():
+            self.out(f"  [ignored] {d.pending!r} is the rest of a sentence, not a command on its own")
+            self.trace.log("result", status="ignored", kind=cand.kind, candidate=d.answer, ms=0.0,
+                           reason="a connective after a command that did nothing")
+            return
+        if not retried:
+            self._fire_record(d)
         plan = self.hands.plan(cand, screen, d.pending)
         self.trace.log("plan", candidate=d.answer, kind=plan.kind, what=plan.what, problem=plan.problem,
                        confirm_reason=plan.confirm_reason, slots=plan.slots, slots_source=plan.slots_source,
@@ -600,6 +879,9 @@ class Session:
         extra += f" [fallback: {r.fallback}]" if r.fallback else ""
         extra += f" [{r.post_check}]" if r.post_check else ""
         self.out(f"  [{r.status}] {r.what}{extra}  ({r.ms:.0f} ms)")
+        if r.ok:
+            from ..goal.prompt import step_text
+            self.acted.append(step_text(cand, plan.slots))
         if r.status == H.DONE and self.settle_s > 0:
             time.sleep(self.settle_s)            # let the app redraw before the next capture
 
@@ -613,13 +895,17 @@ class Session:
         speech after it is swallowed); end of speech, a stop or the end of input first means no."""
         if not self.asynchronous or self.events is None:
             return bool(self.ask(q))
-        self.out(q + "  [answer: y / yes, then Enter]")
+        self.out(q + "  [answer: yes / yeah / sure / okay / confirm / do it / go ahead; anything else is no]")
         held: list = []
         ev = self._next_input(held)
         yes = False
         if ev is not None and ev.kind == WORD:
-            yes = ev.text.lower().strip(".,!?") in ("y", "yes")
+            w = ev.text.lower().strip(".,!?")
+            yes = w in YES_WORDS and w not in ("do", "go")
             nxt = self._next_input(held)        # swallow the Enter / end of speech after the answer
+            if nxt is not None and nxt.kind == WORD and (w, nxt.text.lower().strip(".,!?")) in YES_PAIRS:
+                yes = True                      # "do it", "go ahead" (never "do not"): the second word is part of it
+                nxt = self._next_input(held)
             if nxt is not None and nxt.kind != END:
                 self.deferred.insert(0, nxt)
         elif ev is not None:

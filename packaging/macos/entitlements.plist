@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Hardened-runtime exceptions for OpenDive.app (packaging/macos/sign.sh). Not sandboxed: Accessibility
+     control of other apps is not possible from the App Sandbox.
+     - allow-jit / allow-unsigned-executable-memory: Python's ctypes and PyObjC build call trampolines at run
+       time (libffi), and PyTorch generates code for some kernels.
+     - disable-library-validation: Python loads hundreds of extension modules from site-packages; they are all
+       signed by us, but a pip wheel can dlopen a helper that is not a Mach-O we saw at build time.
+     - device.audio-input: the microphone (Earlybird). Without it macOS never shows the microphone prompt.
+     - automation.apple-events: osascript for browser tabs and app control (the Automation prompts). -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+</dict>
+</plist>

@@ -10,6 +10,8 @@ pyobjc-framework-WebKit>=11.0
 
 # Kinglet (the computer-use models)
 torch>=2.3
+torchvision                 # imported by the LiquidAI d1-2B model code (Kinglet's 2B)
+pillow                      # the same
 transformers>=5
 peft
 sentence-transformers>=3.0

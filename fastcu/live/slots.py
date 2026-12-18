@@ -106,6 +106,14 @@ def fill_route(cand, pending: str, filler=None) -> tuple[dict[str, str], str]:
     return fill_all(list(cand.slots), pending), "heuristic"
 
 
+QUOTES = "'\"‘’“”"
+
+
+def goal_text(goal: str) -> str:
+    """A goal as the filler reads it: quotes dropped ("put 'call mom' in notes" -> put call mom in notes)."""
+    return " ".join(w.strip(QUOTES) for w in goal.split() if w.strip(QUOTES))
+
+
 TEXT_ARTICLES = frozenset(("the", "a", "an"))
 DICTATION = ("route:type", "route:notes.new_note", "route:textedit.new_document")   # the text is typed word for word
 

@@ -44,6 +44,9 @@ AX_ERRORS = {
 _ELEMENT_DEAD = {-25202, -25204, -25211}
 
 
+PANEL_SUBROLES = {"AXFloatingWindow", "AXSystemFloatingWindow"}
+
+
 class MacUnavailable(RuntimeError):
     """Not on macOS, or pyobjc is not installed."""
 
@@ -340,6 +343,37 @@ class MacReader:
             a = None
         return self._app_record(a) if a is not None else None
 
+    def _own_window_shown(self) -> bool:
+        try:
+            for w in self.AppKit.NSApp.windows():
+                if w.isVisible() and w.canBecomeMainWindow():
+                    return True
+        except Exception:
+            return True                                    # unknown: keep OpenDive (the old behaviour)
+        return False
+
+    def _top_window_pid(self) -> int | None:
+        """The pid of the frontmost normal window (layer 0, on screen) that is not this process's."""
+        try:
+            import Quartz
+            infos = Quartz.CGWindowListCopyWindowInfo(
+                Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+                Quartz.kCGNullWindowID) or []
+        except Exception:
+            return None
+        me = os.getpid()
+        for d in infos:                                    # front to back
+            try:
+                if int(d.get("kCGWindowLayer", 1)) != 0 or int(d.get("kCGWindowOwnerPID", 0)) == me:
+                    continue
+                b = d.get("kCGWindowBounds") or {}
+                if float(b.get("Width", 0)) < 50 or float(b.get("Height", 0)) < 50:
+                    continue
+                return int(d["kCGWindowOwnerPID"])
+            except Exception:
+                continue
+        return None
+
     def front(self) -> dict | None:
         """The app that has keyboard focus: {"name", "bundle_id", "pid", "path", "via"}."""
         pid, via = None, ""
@@ -363,6 +397,13 @@ class MacReader:
                     pid, via = int(a.processIdentifier()), "menubar"
             except Exception:
                 pass
+        if pid and int(pid) == os.getpid() and not self._own_window_shown():
+            # the Dock app came forward with no window of its own (another app was hidden or quit; owner,
+            # 12-18: after "close notes" every command was read on OpenDive's own menus): the app whose window
+            # is frontmost on screen is the one the person sees. With Settings open, OpenDive itself is it.
+            other = self._top_window_pid()
+            if other:
+                pid, via = other, "windows"
         if not pid:
             return None
         rec = self.app_by_pid(pid) or {"name": "", "bundle_id": "", "pid": pid, "regular": True,
@@ -446,6 +487,21 @@ class MacReader:
             return info, {"nodes": 0, "error": "no window: " + self._last_error_text(), "ms": 0.0}
         info["title"] = T.clean(self.ax.attr(win, "AXTitle") or "")
         info["tree"], stats = walk_window(self.ax, win, limits, keep_handles=self.keep_handles)
+        # The app's floating panels (Colors, Fonts, an inspector) are windows of their own: read them too, as
+        # children of the window's tree (pilot 12-16: "the Colors panel is open, but no color controls are listed").
+        from . import walk as W
+        if W.GOAL_READ and info["tree"] is not None:
+            try:
+                wins = list(self.ax.attr_raw(app, "AXWindows") or [])
+            except Exception:
+                wins = []
+            for w in wins[:8]:
+                if w == win or self.ax.attr(w, "AXSubrole") not in PANEL_SUBROLES:
+                    continue
+                tree, st = walk_window(self.ax, w, limits, keep_handles=self.keep_handles)
+                if tree is not None:
+                    info["tree"].setdefault("children", []).append(tree)
+                    stats["nodes"] = stats.get("nodes", 0) + st.get("nodes", 0)
         return info, stats
 
     def _last_error_text(self) -> str:
